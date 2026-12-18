@@ -53,6 +53,7 @@ function App() {
   const wakeLock = useRef(null)
 
   function iniciar() {
+    navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
     setPuntos([])
     setCalles([])
     setInicio(new Date().toLocaleString('es-CL'))
@@ -71,7 +72,7 @@ function App() {
       { enableHighAccuracy: true }
     )
   }
-  navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
+    
 
   function terminar() {
     navigator.geolocation.clearWatch(watchId.current)
