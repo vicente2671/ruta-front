@@ -50,6 +50,7 @@ function App() {
   const [vehiculo, setVehiculo] = useState('Camión')
   const watchId = useRef(null)
   const ultimaConsulta = useRef(0)
+  const wakeLock = useRef(null)
 
   function iniciar() {
     setPuntos([])
@@ -70,9 +71,11 @@ function App() {
       { enableHighAccuracy: true }
     )
   }
+  navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
 
   function terminar() {
     navigator.geolocation.clearWatch(watchId.current)
+    wakeLock.current?.release(); wakeLock.current = null
     const viaje = {
       inicio,
       vehiculo,
@@ -85,7 +88,15 @@ function App() {
     localStorage.setItem('viajes', JSON.stringify(nuevos))
     setInicio(null)
   }
-
+ useEffect(() => {
+  const volver = () => {
+    if (inicio && document.visibilityState === 'visible') {
+      navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
+    }
+  }
+  document.addEventListener('visibilitychange', volver)
+  return () => document.removeEventListener('visibilitychange', volver)
+}, [inicio])
   const ultimo = puntos[puntos.length - 1]
 
   return (
