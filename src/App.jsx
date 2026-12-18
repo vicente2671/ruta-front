@@ -103,7 +103,7 @@ function App() {
   return (
     <div style={{ padding: 20, fontFamily: 'sans-serif' }}>
       <h1>Mi ruta</h1>
-      <MapContainer center={[-33.36, -70.73]} zoom={13} style={{ height: 350, marginBottom: 16 }}>
+      <MapContainer center={[-33.36, -70.73]} zoom={13} style={{ height: "80vh", marginBottom: 16 }}>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution="© OpenStreetMap"
