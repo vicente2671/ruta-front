@@ -31,12 +31,20 @@ async function nombreCalle(p) {
   }
 }
 
-function Seguir({ punto }) {
+function Seguir({ punto, full }) {
   const map = useMap()
   useEffect(() => {
     if (punto) map.setView([punto.lat, punto.lng], 16)
   }, [punto, map])
+  useEffect(() => {
+    const t = setTimeout(() => map.invalidateSize(), 300)
+    return () => clearTimeout(t)
+  }, [full, map])
   return null
+}
+
+function hhmm(texto) {
+  return (texto || '').split(':').slice(0, 2).join(':')
 }
 
 function App() {
@@ -53,6 +61,7 @@ function App() {
   const wakeLock = useRef(null)
 
   function iniciar() {
+    document.documentElement.requestFullscreen?.()?.catch(() => {})
     navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
     setPuntos([])
     setCalles([])
@@ -72,11 +81,11 @@ function App() {
       { enableHighAccuracy: true }
     )
   }
-    
 
   function terminar() {
     navigator.geolocation.clearWatch(watchId.current)
     wakeLock.current?.release(); wakeLock.current = null
+    if (document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {})
     const viaje = {
       inicio,
       vehiculo,
@@ -89,52 +98,73 @@ function App() {
     localStorage.setItem('viajes', JSON.stringify(nuevos))
     setInicio(null)
   }
- useEffect(() => {
-  const volver = () => {
-    if (inicio && document.visibilityState === 'visible') {
-      navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
+
+  useEffect(() => {
+    const volver = () => {
+      if (inicio && document.visibilityState === 'visible') {
+        navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
+      }
     }
-  }
-  document.addEventListener('visibilitychange', volver)
-  return () => document.removeEventListener('visibilitychange', volver)
-}, [inicio])
+    document.addEventListener('visibilitychange', volver)
+    return () => document.removeEventListener('visibilitychange', volver)
+  }, [inicio])
+
   const ultimo = puntos[puntos.length - 1]
 
   return (
     <div style={{ padding: 20, fontFamily: 'sans-serif' }}>
       <h1>Mi ruta</h1>
-      <MapContainer center={[-33.36, -70.73]} zoom={13} style={{ height: "65vh", marginBottom: 16 }}>
-        <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution="© OpenStreetMap"
-        />
-        {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
-        {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
-        <Seguir punto={ultimo} />
-      </MapContainer>
-      {!inicio ? (
-                <>
+      <div
+        style={
+          inicio
+            ? { position: 'fixed', inset: 0, zIndex: 1000, background: '#fff' }
+            : { height: '65vh', marginBottom: 16, position: 'relative' }
+        }
+      >
+        <MapContainer center={[-33.36, -70.73]} zoom={13} style={{ height: '100%', width: '100%' }}>
+          <TileLayer
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution="© OpenStreetMap"
+          />
+          {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
+          {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
+          <Seguir punto={ultimo} full={!!inicio} />
+        </MapContainer>
+        {inicio && (
+          <div style={{ position: 'absolute', left: 12, right: 12, bottom: 24, zIndex: 1100, background: 'rgba(255,255,255,0.95)', borderRadius: 14, padding: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span style={{ fontSize: 14, color: '#555' }}>{calles[calles.length - 1] || 'Buscando calle...'}</span>
+              <span style={{ fontWeight: 'bold', fontSize: 22, color: '#1a73e8' }}>{totalKm(puntos).toFixed(2)} km</span>
+            </div>
+            <button onClick={terminar} style={{ width: '100%', fontSize: 22, padding: 14, background: '#d93025', color: '#fff', border: 'none', borderRadius: 10 }}>Terminar viaje</button>
+          </div>
+        )}
+      </div>
+      {!inicio && (
+        <>
           <select value={vehiculo} onChange={(e) => setVehiculo(e.target.value)} style={{ fontSize: 20, padding: 8, marginRight: 8 }}>
             <option>Camión</option>
             <option>Auto</option>
           </select>
           <button onClick={iniciar} style={{ fontSize: 24, padding: 16 }}>Iniciar viaje</button>
         </>
-      ) : (
-        <>
-          <p>En viaje desde {inicio}: {totalKm(puntos).toFixed(2)} km</p>
-          <p>Calle actual: {calles[calles.length - 1] || 'buscando...'}</p>
-          <button onClick={terminar} style={{ fontSize: 24, padding: 16 }}>Terminar viaje</button>
-        </>
       )}
       {error && <p>{error}</p>}
       <h2>Mis viajes</h2>
-      {viajes.map((v, i) => (
-        <p key={i}>
-          {v.vehiculo} · {v.inicio} a {v.fin}: {v.km} km<br />
-          {v.calles}
-        </p>
-      ))}
+      {viajes.map((v, i) => {
+        const [fecha, horaIni] = (v.inicio || '').split(', ')
+        const horaFin = (v.fin || '').split(', ')[1]
+        return (
+          <div key={i} style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontWeight: 'bold', fontSize: 16 }}>{v.vehiculo === 'Auto' ? '🚗' : '🚛'} {v.vehiculo}</span>
+              <span style={{ fontWeight: 'bold', fontSize: 20, color: '#1a73e8' }}>{v.km} km</span>
+            </div>
+            <div style={{ color: '#555', fontSize: 14, marginBottom: 6 }}>📅 {fecha} · 🕒 {hhmm(horaIni)} a {hhmm(horaFin)}</div>
+            {v.calles && <div style={{ color: '#777', fontSize: 13 }}>{v.calles}</div>}
+          </div>
+        )
+      })}
     </div>
   )
 }
