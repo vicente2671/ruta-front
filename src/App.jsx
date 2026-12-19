@@ -129,6 +129,19 @@ function App() {
     }
   }
 
+  function guardarViajes(lista) {
+    setViajes(lista)
+    localStorage.setItem('viajes', JSON.stringify(lista))
+  }
+
+  function borrarViaje(i) {
+    if (window.confirm('¿Borrar este viaje?')) guardarViajes(viajes.filter((_, j) => j !== i))
+  }
+
+  function borrarTodos() {
+    if (window.confirm('¿Borrar todos los viajes? Los lugares favoritos se quedan.')) guardarViajes([])
+  }
+
   function irA(f) {
     window.open(
       `https://www.google.com/maps/dir/?api=1&destination=${f.lat},${f.lng}&travelmode=driving`,
@@ -205,7 +218,12 @@ function App() {
           ))}
         </>
       )}
-      <h2>Mis viajes</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <h2>Mis viajes</h2>
+        {viajes.length > 0 && (
+          <button onClick={borrarTodos} style={{ fontSize: 13, padding: '6px 10px', border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}>Borrar todos</button>
+        )}
+      </div>
       {viajes.map((v, i) => {
         const [fecha, horaIni] = (v.inicio || '').split(', ')
         const horaFin = (v.fin || '').split(', ')[1]
@@ -213,7 +231,10 @@ function App() {
           <div key={i} style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontWeight: 'bold', fontSize: 16 }}>{v.vehiculo === 'Auto' ? '🚗' : '🚛'} {v.vehiculo}</span>
-              <span style={{ fontWeight: 'bold', fontSize: 20, color: '#1a73e8' }}>{v.km} km</span>
+              <span>
+                <span style={{ fontWeight: 'bold', fontSize: 20, color: '#1a73e8', marginRight: 8 }}>{v.km} km</span>
+                <button onClick={() => borrarViaje(i)} style={{ fontSize: 14, padding: '4px 8px', border: 'none', borderRadius: 8 }}>🗑️</button>
+              </span>
             </div>
             <div style={{ color: '#555', fontSize: 14, marginBottom: 6 }}>📅 {fecha} · 🕒 {hhmm(horaIni)} a {hhmm(horaFin)}</div>
             {v.calles && (() => {
