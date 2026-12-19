@@ -131,12 +131,12 @@ function App() {
           <Seguir punto={ultimo} full={!!inicio} />
         </MapContainer>
         {inicio && (
-          <div style={{ position: 'absolute', left: 12, right: 12, bottom: 24, zIndex: 1100, background: 'rgba(255,255,255,0.95)', borderRadius: 14, padding: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>
+          <div style={{ position: 'absolute', right: 12, bottom: 12, width: 'min(340px, calc(100% - 24px))', zIndex: 1100, background: 'rgba(255,255,255,0.95)', borderRadius: 14, padding: 10, boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <span style={{ fontSize: 14, color: '#555' }}>{calles[calles.length - 1] || 'Buscando calle...'}</span>
               <span style={{ fontWeight: 'bold', fontSize: 22, color: '#1a73e8' }}>{totalKm(puntos).toFixed(2)} km</span>
             </div>
-            <button onClick={terminar} style={{ width: '100%', fontSize: 22, padding: 14, background: '#d93025', color: '#fff', border: 'none', borderRadius: 10 }}>Terminar viaje</button>
+            <button onClick={terminar} style={{ width: '100%', fontSize: 18, padding: 10, background: '#d93025', color: '#fff', border: 'none', borderRadius: 10 }}>Terminar viaje</button>
           </div>
         )}
       </div>
