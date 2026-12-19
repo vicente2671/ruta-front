@@ -56,6 +56,9 @@ function App() {
   )
   const [error, setError] = useState('')
   const [vehiculo, setVehiculo] = useState('Camión')
+  const [favoritos, setFavoritos] = useState(
+    () => JSON.parse(localStorage.getItem('favoritos') || '[]')
+  )
   const watchId = useRef(null)
   const ultimaConsulta = useRef(0)
   const wakeLock = useRef(null)
@@ -99,6 +102,39 @@ function App() {
     setInicio(null)
   }
 
+  function guardarFavoritos(lista) {
+    setFavoritos(lista)
+    localStorage.setItem('favoritos', JSON.stringify(lista))
+  }
+
+  function guardarLugar() {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const nombre = window.prompt('¿Cómo se llama este lugar? (ej: Trabajo)')
+        if (!nombre) return
+        guardarFavoritos([
+          ...favoritos,
+          { nombre, lat: pos.coords.latitude, lng: pos.coords.longitude },
+        ])
+      },
+      () => setError('No pude obtener tu ubicación'),
+      { enableHighAccuracy: true }
+    )
+  }
+
+  function borrarLugar(i) {
+    if (window.confirm(`¿Borrar ${favoritos[i].nombre}?`)) {
+      guardarFavoritos(favoritos.filter((_, j) => j !== i))
+    }
+  }
+
+  function irA(f) {
+    window.open(
+      `https://www.google.com/maps/dir/?api=1&destination=${f.lat},${f.lng}&travelmode=driving`,
+      '_blank'
+    )
+  }
+
   useEffect(() => {
     const volver = () => {
       if (inicio && document.visibilityState === 'visible') {
@@ -128,6 +164,9 @@ function App() {
           />
           {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
           {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
+          {favoritos.map((f, i) => (
+            <CircleMarker key={'f' + i} center={[f.lat, f.lng]} radius={7} pathOptions={{ color: '#f9a825', fillOpacity: 0.9 }} />
+          ))}
           <Seguir punto={ultimo} full={!!inicio} />
         </MapContainer>
         {inicio && (
@@ -150,6 +189,21 @@ function App() {
         </>
       )}
       {error && <p>{error}</p>}
+      {!inicio && (
+        <>
+          <h2>Lugares favoritos</h2>
+          <button onClick={guardarLugar} style={{ fontSize: 18, padding: 10, marginBottom: 12 }}>⭐ Guardar este lugar</button>
+          {favoritos.map((f, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+              <span style={{ fontWeight: 'bold', fontSize: 16 }}>⭐ {f.nombre}</span>
+              <span>
+                <button onClick={() => irA(f)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>Ir</button>
+                <button onClick={() => borrarLugar(i)} style={{ fontSize: 16, padding: '8px 10px', border: 'none', borderRadius: 8 }}>🗑️</button>
+              </span>
+            </div>
+          ))}
+        </>
+      )}
       <h2>Mis viajes</h2>
       {viajes.map((v, i) => {
         const [fecha, horaIni] = (v.inicio || '').split(', ')
