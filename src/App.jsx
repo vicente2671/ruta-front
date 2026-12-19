@@ -56,6 +56,7 @@ function App() {
   )
   const [error, setError] = useState('')
   const [vehiculo, setVehiculo] = useState('Camión')
+  const [abierto, setAbierto] = useState(null)
   const [favoritos, setFavoritos] = useState(
     () => JSON.parse(localStorage.getItem('favoritos') || '[]')
   )
@@ -215,7 +216,22 @@ function App() {
               <span style={{ fontWeight: 'bold', fontSize: 20, color: '#1a73e8' }}>{v.km} km</span>
             </div>
             <div style={{ color: '#555', fontSize: 14, marginBottom: 6 }}>📅 {fecha} · 🕒 {hhmm(horaIni)} a {hhmm(horaFin)}</div>
-            {v.calles && <div style={{ color: '#777', fontSize: 13 }}>{v.calles}</div>}
+            {v.calles && (() => {
+              const lista = v.calles.split(' → ')
+              const resumen = lista.length > 1 ? `${lista[0]} → ${lista[lista.length - 1]}` : lista[0]
+              return (
+                <div style={{ color: '#777', fontSize: 13 }}>
+                  <div>{resumen}</div>
+                  <button
+                    onClick={() => setAbierto(abierto === i ? null : i)}
+                    style={{ marginTop: 6, fontSize: 13, padding: '4px 10px', border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}
+                  >
+                    {abierto === i ? 'Ocultar calles' : `Ver ${lista.length} calles`}
+                  </button>
+                  {abierto === i && <div style={{ marginTop: 6 }}>{v.calles}</div>}
+                </div>
+              )
+            })()}
           </div>
         )
       })}
