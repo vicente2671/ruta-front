@@ -186,8 +186,15 @@ function App() {
 
   const ultimo = puntos[puntos.length - 1]
 
+  useEffect(() => {
+    document.body.style.margin = '0'
+    document.body.style.background = 'linear-gradient(180deg, #e3f0ff 0%, #c9e0fb 100%)'
+    document.body.style.backgroundAttachment = 'fixed'
+    document.body.style.minHeight = '100vh'
+  }, [])
+
   return (
-    <div style={{ padding: 20, fontFamily: 'sans-serif' }}>
+    <div style={{ padding: 20, fontFamily: 'sans-serif', color: '#1f2937', minHeight: '100vh', boxSizing: 'border-box' }}>
       <h1>Mi ruta</h1>
       <div
         style={
