@@ -43,6 +43,17 @@ function Seguir({ punto, full }) {
   return null
 }
 
+function CentrarAqui({ aqui, centrado }) {
+  const map = useMap()
+  useEffect(() => {
+    if (aqui && !centrado.current) {
+      centrado.current = true
+      map.setView([aqui.lat, aqui.lng], 16)
+    }
+  }, [aqui, centrado, map])
+  return null
+}
+
 function hhmm(texto) {
   return (texto || '').split(':').slice(0, 2).join(':')
 }
@@ -63,6 +74,20 @@ function App() {
   const watchId = useRef(null)
   const ultimaConsulta = useRef(0)
   const wakeLock = useRef(null)
+  const [aqui, setAqui] = useState(null)
+  const centrado = useRef(false)
+
+  // Sin viaje: mostrar dónde estoy apenas se abre la app (y al terminar un viaje)
+  useEffect(() => {
+    if (inicio || !navigator.geolocation) return
+    centrado.current = false
+    const id = navigator.geolocation.watchPosition(
+      (pos) => setAqui({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => {},
+      { enableHighAccuracy: true }
+    )
+    return () => navigator.geolocation.clearWatch(id)
+  }, [inicio])
 
   function iniciar() {
     document.documentElement.requestFullscreen?.()?.catch(() => {})
@@ -181,6 +206,14 @@ function App() {
           {favoritos.map((f, i) => (
             <CircleMarker key={'f' + i} center={[f.lat, f.lng]} radius={7} pathOptions={{ color: '#f9a825', fillOpacity: 0.9 }} />
           ))}
+          {!inicio && aqui && (
+            <CircleMarker
+              center={[aqui.lat, aqui.lng]}
+              radius={9}
+              pathOptions={{ color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }}
+            />
+          )}
+          {!inicio && <CentrarAqui aqui={aqui} centrado={centrado} />}
           <Seguir punto={ultimo} full={!!inicio} />
         </MapContainer>
         {inicio && (
