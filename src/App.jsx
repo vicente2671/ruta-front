@@ -34,24 +34,28 @@ async function nombreCalle(p) {
 
 function Seguir({ punto, full, siguiendo, setSiguiendo, encuadre, ruta, primero }) {
   const map = useMap()
-  const programado = useRef(0)
   const zoomSeguir = useRef(16)
+  const parar = useRef(setSiguiendo)
+  parar.current = setSiguiendo
 
-  // Si él mueve o hace zoom con los dedos, deja de seguirlo
-  useMapEvents({
-    dragstart() {
-      setSiguiendo(false)
-    },
-    zoomstart() {
-      if (Date.now() - programado.current > 800) setSiguiendo(false)
-    },
-  })
+  // Si él toca, arrastra o hace zoom en el mapa, deja de seguirlo hasta que toque Seguirme
+  useEffect(() => {
+    const el = map.getContainer()
+    const dedo = () => parar.current(false)
+    el.addEventListener('touchstart', dedo, { passive: true })
+    el.addEventListener('wheel', dedo, { passive: true })
+    el.addEventListener('mousedown', dedo)
+    map.on('dragstart', dedo)
+    return () => {
+      el.removeEventListener('touchstart', dedo)
+      el.removeEventListener('wheel', dedo)
+      el.removeEventListener('mousedown', dedo)
+      map.off('dragstart', dedo)
+    }
+  }, [map])
 
   useEffect(() => {
-    if (punto && siguiendo) {
-      programado.current = Date.now()
-      map.setView([punto.lat, punto.lng], zoomSeguir.current)
-    }
+    if (punto && siguiendo) map.setView([punto.lat, punto.lng], zoomSeguir.current)
   }, [punto, siguiendo, map])
 
   // Al volver a seguir, zoom de manejo
@@ -67,7 +71,6 @@ function Seguir({ punto, full, siguiendo, setSiguiendo, encuadre, ruta, primero 
     if (!encuadre || !r?.linea?.length) return
     const pts = r.linea.map((q) => [q.lat, q.lng])
     if (yo) pts.push([yo.lat, yo.lng])
-    programado.current = Date.now()
     map.fitBounds(pts, { paddingTopLeft: [24, 150], paddingBottomRight: [24, 120] })
   }, [encuadre, map])
 
@@ -81,6 +84,16 @@ function Seguir({ punto, full, siguiendo, setSiguiendo, encuadre, ruta, primero 
 function CentrarAqui({ aqui, centrado }) {
   const map = useMap()
   useEffect(() => {
+    const el = map.getContainer()
+    const dedo = () => (centrado.current = true)
+    el.addEventListener('touchstart', dedo, { passive: true })
+    el.addEventListener('mousedown', dedo)
+    return () => {
+      el.removeEventListener('touchstart', dedo)
+      el.removeEventListener('mousedown', dedo)
+    }
+  }, [map, centrado])
+  useEffect(() => {
     if (aqui && !centrado.current) {
       centrado.current = true
       map.setView([aqui.lat, aqui.lng], 16)
@@ -89,10 +102,15 @@ function CentrarAqui({ aqui, centrado }) {
   return null
 }
 
-function TocarMapa({ activo, alTocar }) {
+function TocarMapa({ activo, permitido, alTocar }) {
   useMapEvents({
     click(e) {
       if (activo) alTocar({ lat: e.latlng.lat, lng: e.latlng.lng })
+    },
+    contextmenu(e) {
+      // Mantener el dedo apretado en el mapa
+      e.originalEvent?.preventDefault?.()
+      if (permitido) alTocar({ lat: e.latlng.lat, lng: e.latlng.lng })
     },
   })
   return null
@@ -140,6 +158,10 @@ function App() {
   const [siguiendo, setSiguiendo] = useState(true)
   const [encuadre, setEncuadre] = useState(0)
   const reanudar = useRef(null)
+  const mapaCaja = useRef(null)
+  useEffect(() => {
+    if (destino && !inicio) mapaCaja.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [destino, inicio])
 
   // Sin viaje: mostrar dónde estoy apenas se abre la app (y al terminar un viaje)
   useEffect(() => {
@@ -302,7 +324,7 @@ function App() {
     try {
       const r = await calcularRuta(desde, dest)
       ponerRuta(r)
-      verRutaCompleta(8000)
+      verRutaCompleta()
       const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
       const paso = r.pasos[nav.current.idx]
       decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso ? ` Luego, ${minus(paso.texto)}.` : ''))
@@ -444,6 +466,31 @@ function App() {
     localStorage.setItem('favoritos', JSON.stringify(lista))
   }
 
+  async function elegirPunto(p) {
+    setEligiendo(false)
+    setResultados([])
+    const lugar = { ...p, nombre: 'Punto elegido' }
+    setDestino(lugar)
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&lat=${p.lat}&lon=${p.lng}`)
+      const d = await r.json()
+      const a = d.address || {}
+      const calle = [a.road, a.house_number].filter(Boolean).join(' ')
+      const comuna = a.city || a.town || a.village || a.suburb
+      const nombre = [calle, comuna].filter(Boolean).join(', ')
+      if (nombre) setDestino((x) => (x && x.lat === p.lat && x.lng === p.lng ? { ...x, nombre } : x))
+    } catch {
+      // queda como "Punto elegido"
+    }
+  }
+
+  function guardarDestino() {
+    const nombre = window.prompt('¿Cómo se llama este lugar? (ej: Trabajo)')
+    if (!nombre) return
+    guardarFavoritos([...favoritos, { nombre, lat: destino.lat, lng: destino.lng }])
+    setDestino({ ...destino, nombre })
+  }
+
   function guardarLugar() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -508,6 +555,7 @@ function App() {
     <div style={{ padding: 20, fontFamily: 'sans-serif', color: '#1f2937', minHeight: '100vh', boxSizing: 'border-box' }}>
       <h1>Mi ruta</h1>
       <div
+        ref={mapaCaja}
         style={
           inicio
             ? { position: 'fixed', inset: 0, zIndex: 1000, background: '#fff' }
@@ -521,7 +569,7 @@ function App() {
           />
           {ruta && <Polyline positions={ruta.linea.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#34a853', weight: 7, opacity: 0.75 }} />}
           {destino && <CircleMarker center={[destino.lat, destino.lng]} radius={10} pathOptions={{ color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }} />}
-          <TocarMapa activo={eligiendo && !inicio} alTocar={(p) => { setDestino({ ...p, nombre: 'el punto del mapa' }); setEligiendo(false) }} />
+          <TocarMapa activo={eligiendo && !inicio} permitido={!inicio} alTocar={elegirPunto} />
           {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
           {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
           {favoritos.map((f, i) => (
@@ -538,13 +586,29 @@ function App() {
           <Seguir
             punto={ultimo}
             full={!!inicio}
-            siguiendo={siguiendo || !inicio}
+            siguiendo={siguiendo && !!inicio}
             setSiguiendo={(v) => { if (!v) clearTimeout(reanudar.current); setSiguiendo(v) }}
             encuadre={encuadre}
             ruta={ruta}
             primero={ultimo}
           />
         </MapContainer>
+        {!inicio && eligiendo && (
+          <div style={{ position: 'absolute', top: 10, left: 10, right: 10, zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fbbc04', borderRadius: 12, padding: '10px 12px', boxShadow: '0 4px 14px rgba(0,0,0,0.25)', fontWeight: 'bold' }}>
+            <span>👆 Toca el punto de destino en el mapa</span>
+            <button onClick={() => setEligiendo(false)} style={{ flexShrink: 0, fontSize: 14, padding: '6px 10px', border: 'none', borderRadius: 8, background: '#fff' }}>Cancelar</button>
+          </div>
+        )}
+        {!inicio && destino && !eligiendo && (
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 12, padding: 12, boxShadow: '0 4px 14px rgba(0,0,0,0.3)' }}>
+            <div style={{ fontSize: 15, fontWeight: 'bold', marginBottom: 8 }}>🔴 {destino.nombre}</div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button onClick={() => navegar(destino)} style={{ flex: 2, minWidth: 0, fontSize: 16, padding: 10, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
+              <button onClick={guardarDestino} style={{ flex: 2, minWidth: 0, fontSize: 15, padding: 10, border: '1px solid #ccc', borderRadius: 8, background: '#fff' }}>⭐ Guardar</button>
+              <button onClick={quitarRuta} style={{ flexShrink: 0, fontSize: 16, padding: '10px 12px', border: 'none', borderRadius: 8, background: '#eee' }}>✖</button>
+            </div>
+          </div>
+        )}
         {inicio && destino && (
           <div style={{ position: 'absolute', top: 12, left: 12, right: 12, zIndex: 1100, display: 'flex', gap: 8, alignItems: 'stretch' }}>
             <div style={{ flex: 1, background: 'rgba(26,115,232,0.92)', color: '#fff', borderRadius: 12, padding: '10px 14px', boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>
@@ -604,7 +668,7 @@ function App() {
             <button onClick={() => buscar()} style={{ flexShrink: 0, fontSize: 15, padding: '8px 12px', borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? '...' : '🔍 Buscar'}</button>
           </div>
           <div style={{ display: 'flex', gap: 8, marginBottom: 8, width: '100%', boxSizing: 'border-box' }}>
-            <button onClick={() => setEligiendo(!eligiendo)} style={{ flex: 1, minWidth: 0, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc', background: eligiendo ? '#fbbc04' : '#fff' }}>
+            <button onClick={() => { setEligiendo(!eligiendo); mapaCaja.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} style={{ flex: 1, minWidth: 0, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc', background: eligiendo ? '#fbbc04' : '#fff' }}>
               {eligiendo ? 'Toca el mapa' : '📍 Elegir en el mapa'}
             </button>
             <button
@@ -628,15 +692,6 @@ function App() {
               <button onClick={() => navegar(r)} style={{ fontSize: 16, padding: '8px 14px', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
             </div>
           ))}
-          {destino && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
-              <span style={{ fontSize: 15 }}>🔴 Destino: {destino.nombre}</span>
-              <span>
-                <button onClick={() => navegar(destino)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
-                <button onClick={quitarRuta} style={{ fontSize: 16, padding: '8px 10px', border: 'none', borderRadius: 8 }}>✖</button>
-              </span>
-            </div>
-          )}
           <h2>Lugares favoritos</h2>
           <button onClick={guardarLugar} style={{ fontSize: 18, padding: 10, marginBottom: 12 }}>⭐ Guardar este lugar</button>
           {favoritos.map((f, i) => (
