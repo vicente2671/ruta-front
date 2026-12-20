@@ -215,6 +215,7 @@ function App() {
     setSiguiendo(true)
     setUltimoViaje(null)
     setGuardarRuta(null)
+    setVolar(null)
     setPuntos([])
     setCalles([])
     setInicio(new Date().toLocaleString('es-CL'))
@@ -644,18 +645,22 @@ function App() {
     document.body.style.minHeight = '100vh'
   }, [])
 
+  const verMapa = !!inicio || eligiendo || resultados.length > 0 || !!destino
+  const tarjeta = { background: '#fff', borderRadius: 18, padding: 16, marginBottom: 16, boxShadow: '0 6px 18px rgba(31,41,55,0.12)' }
+  const boton = { border: 'none', borderRadius: 14, padding: '14px 12px', fontSize: 16, fontWeight: 600, cursor: 'pointer', boxSizing: 'border-box' }
+  const iconoLugar = (n) => {
+    const t = normal(n)
+    if (t.includes('casa') || t.includes('hogar')) return '🏠'
+    if (t.includes('trabajo') || t.includes('pega') || t.includes('empresa')) return '💼'
+    if (t.includes('inacap') || t.includes('universidad') || t.includes('instituto') || t.includes('colegio')) return '🎓'
+    return '⭐'
+  }
+
   return (
-    <div style={{ padding: 20, fontFamily: 'sans-serif', color: '#1f2937', minHeight: '100vh', boxSizing: 'border-box' }}>
-      <h1>Mi ruta</h1>
-      <div
-        ref={mapaCaja}
-        style={
-          inicio
-            ? { position: 'fixed', inset: 0, zIndex: 1000, background: '#fff' }
-            : { height: '65vh', marginBottom: 16, position: 'relative' }
-        }
-      >
-        <MapContainer center={[-33.36, -70.73]} zoom={13} style={{ height: '100%', width: '100%' }}>
+    <div style={{ padding: '20px 16px 32px', fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif', color: '#1f2937', minHeight: '100vh', boxSizing: 'border-box', maxWidth: 560, margin: '0 auto' }}>
+      {verMapa && (
+      <div ref={mapaCaja} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#fff' }}>
+        <MapContainer center={aqui ? [aqui.lat, aqui.lng] : [-33.36, -70.73]} zoom={aqui ? 16 : 13} style={{ height: '100%', width: '100%' }}>
           <TileLayer
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             attribution="© OpenStreetMap"
@@ -684,7 +689,6 @@ function App() {
               pathOptions={{ color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }}
             />
           )}
-          {!inicio && <CentrarAqui aqui={aqui} centrado={centrado} />}
           <Seguir
             punto={ultimo}
             full={!!inicio}
@@ -695,27 +699,32 @@ function App() {
             primero={ultimo}
           />
         </MapContainer>
+        {!inicio && !eligiendo && (
+          <button onClick={limpiar} style={{ position: 'absolute', top: 12, left: 12, zIndex: 1100, ...boton, padding: '10px 14px', background: '#fff', boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>← Volver</button>
+        )}
         {!inicio && eligiendo && (
-          <div style={{ position: 'absolute', top: 10, left: 10, right: 10, zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fbbc04', borderRadius: 12, padding: '10px 12px', boxShadow: '0 4px 14px rgba(0,0,0,0.25)', fontWeight: 'bold' }}>
+          <div style={{ position: 'absolute', top: 10, left: 10, right: 10, zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fbbc04', borderRadius: 14, padding: '10px 12px', boxShadow: '0 4px 14px rgba(0,0,0,0.25)', fontWeight: 'bold' }}>
             <span>👆 Toca el punto de destino en el mapa</span>
-            <button onClick={() => setEligiendo(false)} style={{ flexShrink: 0, fontSize: 14, padding: '6px 10px', border: 'none', borderRadius: 8, background: '#fff' }}>Cancelar</button>
+            <button onClick={() => setEligiendo(false)} style={{ flexShrink: 0, fontSize: 14, padding: '8px 12px', border: 'none', borderRadius: 10, background: '#fff' }}>Cancelar</button>
           </div>
         )}
-        {!inicio && !destino && !eligiendo && resultados.length > 1 && (
-          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 12, padding: 10, boxShadow: '0 4px 14px rgba(0,0,0,0.3)', fontSize: 15 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span>Encontré {resultados.length} lugares. Toca el pin que corresponde.</span>
-              <button onClick={limpiar} style={{ flexShrink: 0, fontSize: 14, padding: '8px 10px', border: 'none', borderRadius: 8, background: '#eee' }}>✖ Limpiar</button>
-            </div>
+        {!inicio && !destino && !eligiendo && resultados.length > 0 && (
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 16, padding: 12, boxShadow: '0 4px 14px rgba(0,0,0,0.3)', maxHeight: '45vh', overflowY: 'auto' }}>
+            <div style={{ fontWeight: 'bold', marginBottom: 8 }}>Encontré {resultados.length} {resultados.length === 1 ? 'lugar' : 'lugares'}. Toca el que corresponde.</div>
+            {resultados.map((r, i) => (
+              <button key={'r' + i} onClick={() => elegirResultado(r)} style={{ display: 'block', width: '100%', textAlign: 'left', fontSize: 14, padding: 10, marginBottom: 6, border: '1px solid #e5e7eb', borderRadius: 10, background: '#f9fafb', boxSizing: 'border-box' }}>
+                <b style={{ color: '#1a73e8' }}>{i + 1}.</b> {r.nombre}
+                {aqui && <span style={{ color: '#777' }}> · a {(metros(aqui, r) / 1000).toFixed(1)} km</span>}
+              </button>
+            ))}
           </div>
         )}
         {!inicio && destino && !eligiendo && (
-          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 12, padding: 12, boxShadow: '0 4px 14px rgba(0,0,0,0.3)' }}>
-            <div style={{ fontSize: 15, fontWeight: 'bold', marginBottom: 8 }}>🔴 {destino.nombre}</div>
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 16, padding: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.3)' }}>
+            <div style={{ fontSize: 16, fontWeight: 'bold', marginBottom: 10 }}>🔴 {destino.nombre}</div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={() => navegar(destino)} style={{ flex: 2, minWidth: 0, fontSize: 16, padding: 10, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
-              <button onClick={guardarDestino} style={{ flex: 2, minWidth: 0, fontSize: 15, padding: 10, border: '1px solid #ccc', borderRadius: 8, background: '#fff' }}>⭐ Guardar</button>
-              <button onClick={limpiar} style={{ flexShrink: 0, fontSize: 16, padding: '10px 12px', border: 'none', borderRadius: 8, background: '#eee' }}>✖</button>
+              <button onClick={() => navegar(destino)} style={{ ...boton, flex: 2, minWidth: 0, background: '#1a73e8', color: '#fff' }}>🔊 Navegar</button>
+              <button onClick={guardarDestino} style={{ ...boton, flex: 2, minWidth: 0, background: '#f3f4f6' }}>⭐ Guardar</button>
             </div>
           </div>
         )}
@@ -755,123 +764,126 @@ function App() {
           </div>
         )}
       </div>
-      {!inicio && ultimoViaje && !guardarRuta && (
-        <button onClick={() => setGuardarRuta({ puntos: ultimoViaje.puntos })} style={{ fontSize: 14, padding: '6px 12px', marginBottom: 10, border: '1px solid #34a853', color: '#1e7e34', borderRadius: 8, background: '#fff' }}>
+      )}
+
+      {/* Pantalla de inicio: solo botones */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 18px' }}>
+        <div style={{ width: 46, height: 46, borderRadius: 14, background: '#1a73e8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, boxShadow: '0 4px 12px rgba(26,115,232,0.4)' }}>🧭</div>
+        <div>
+          <div style={{ fontSize: 26, fontWeight: 800, lineHeight: 1.1 }}>Mi ruta</div>
+          <div style={{ fontSize: 14, color: '#374151' }}>¿A dónde vamos hoy?</div>
+        </div>
+      </div>
+
+      {error && <div style={{ ...tarjeta, padding: 12, background: '#fdecea', color: '#a50e0e' }}>{error}</div>}
+
+      {ultimoViaje && !guardarRuta && (
+        <button onClick={() => setGuardarRuta({ puntos: ultimoViaje.puntos })} style={{ ...boton, padding: '8px 14px', fontSize: 14, marginBottom: 14, border: '1px solid #34a853', color: '#1e7e34', background: '#fff' }}>
           🛣️ Guardar ruta
         </button>
       )}
-      {!inicio && guardarRuta && (() => {
+      {guardarRuta && (() => {
         const fin = guardarRuta.puntos[guardarRuta.puntos.length - 1]
         const orden = favoritos.map((f, i) => ({ f, i, d: metros(fin, f) })).sort((a, b) => a.d - b.d)
         return (
-          <div id="guardar-ruta" style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.2)' }}>
-            <div style={{ fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>🛣️ ¿A qué lugar es esta ruta?</div>
+          <div id="guardar-ruta" style={tarjeta}>
+            <div style={{ fontWeight: 'bold', fontSize: 17, marginBottom: 4 }}>🛣️ ¿A qué lugar es esta ruta?</div>
             <div style={{ fontSize: 14, color: '#555', marginBottom: 10 }}>Después, Navegar a ese lugar te lleva por aquí.</div>
             {orden.map(({ f, i, d }) => (
-              <button key={i} onClick={() => asignarRuta(i)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', textAlign: 'left', fontSize: 16, padding: 10, marginBottom: 8, borderRadius: 8, border: '1px solid #ccc', background: d < 300 ? '#e8f0fe' : '#fff' }}>
-                ⭐ Ruta a {f.nombre}{d < 300 ? ' (llegaste aquí)' : ''}
+              <button key={i} onClick={() => asignarRuta(i)} style={{ ...boton, display: 'block', width: '100%', textAlign: 'left', marginBottom: 8, background: d < 300 ? '#e8f0fe' : '#f3f4f6' }}>
+                {iconoLugar(f.nombre)} Ruta a {f.nombre}{d < 300 ? ' (llegaste aquí)' : ''}
               </button>
             ))}
             <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={nuevoConRuta} style={{ flex: 2, minWidth: 0, fontSize: 15, padding: 10, borderRadius: 8, border: 'none', background: '#1a73e8', color: '#fff' }}>➕ Lugar nuevo aquí</button>
-              <button onClick={() => setGuardarRuta(null)} style={{ flex: 1, minWidth: 0, fontSize: 15, padding: 10, borderRadius: 8, border: 'none', background: '#eee' }}>No</button>
+              <button onClick={nuevoConRuta} style={{ ...boton, flex: 2, minWidth: 0, background: '#1a73e8', color: '#fff' }}>➕ Lugar nuevo aquí</button>
+              <button onClick={() => setGuardarRuta(null)} style={{ ...boton, flex: 1, minWidth: 0, background: '#f3f4f6' }}>No</button>
             </div>
           </div>
         )
       })()}
-      {!inicio && (
-        <>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', width: '100%', boxSizing: 'border-box' }}>
-            <select value={vehiculo} onChange={(e) => setVehiculo(e.target.value)} style={{ flex: 1, minWidth: 0, height: 48, boxSizing: 'border-box', fontSize: 17, padding: '0 10px', borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>
-              <option>Auto</option>
-              <option>Camión</option>
-            </select>
-            <button onClick={iniciar} style={{ flex: 2, minWidth: 0, height: 48, boxSizing: 'border-box', fontSize: 17, fontWeight: 'bold', padding: '0 12px', borderRadius: 8, border: 'none', background: '#34a853', color: '#fff' }}>▶ Iniciar viaje</button>
-          </div>
-        </>
-      )}
-      {error && <p>{error}</p>}
-      {!inicio && (
-        <>
-          <div style={{ display: 'flex', gap: 8, marginTop: 16, marginBottom: 8, width: '100%', boxSizing: 'border-box' }}>
-            <input
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && buscar()}
-              placeholder="Calle y número, comuna"
-              style={{ flex: 1, minWidth: 0, width: 0, boxSizing: 'border-box', fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc' }}
-            />
-            <button onClick={() => buscar()} style={{ flexShrink: 0, fontSize: 15, padding: '8px 12px', borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? '...' : '🔍 Buscar'}</button>
-          </div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8, width: '100%', boxSizing: 'border-box' }}>
-            <button onClick={() => { setEligiendo(!eligiendo); mapaCaja.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} style={{ flex: 1, minWidth: 0, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc', background: eligiendo ? '#fbbc04' : '#fff' }}>
-              {eligiendo ? 'Toca el mapa' : '📍 Elegir en el mapa'}
+
+      {/* Lugares favoritos como tarjetas grandes */}
+      <div style={{ fontSize: 13, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: 0.5, margin: '0 4px 8px' }}>Ir a</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginBottom: 16 }}>
+        {favoritos.map((f, i) => (
+          <div key={i} style={{ background: '#fff', borderRadius: 18, padding: 12, boxShadow: '0 6px 18px rgba(31,41,55,0.12)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button onClick={() => navegar(f)} style={{ border: 'none', background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer' }}>
+              <div style={{ fontSize: 30 }}>{iconoLugar(f.nombre)}</div>
+              <div style={{ fontSize: 17, fontWeight: 700, color: '#1f2937', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.nombre}</div>
+              <div style={{ fontSize: 12, color: f.rutaFija ? '#1e7e34' : '#6b7280' }}>{f.rutaFija ? '🛣️ Con tu ruta' : 'Ruta calculada'}</div>
             </button>
-            <button
-              onClick={escuchar}
-              disabled={!Reconocer || escuchando}
-              title={Reconocer ? 'Decir el destino' : 'Este navegador no reconoce la voz'}
-              style={{ flex: 1, minWidth: 0, fontSize: 16, padding: 10, borderRadius: 8, border: 'none', background: escuchando ? '#d93025' : '#1a73e8', color: '#fff', opacity: Reconocer ? 1 : 0.4 }}
-            >
-              {escuchando ? 'Escuchando...' : '🎤 Hablar'}
-            </button>
+            <button onClick={() => navegar(f)} style={{ ...boton, padding: '10px 8px', fontSize: 15, background: '#1a73e8', color: '#fff' }}>🔊 Navegar</button>
+            <div style={{ display: 'flex', gap: 6, justifyContent: 'space-between' }}>
+              <button onClick={() => irA(f)} style={{ fontSize: 12, padding: '6px 8px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}>Maps</button>
+              {f.rutaFija && <button onClick={() => quitarRutaFija(i)} style={{ fontSize: 12, padding: '6px 8px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}>Quitar ruta</button>}
+              <button onClick={() => borrarLugar(i)} style={{ fontSize: 12, padding: '6px 8px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}>🗑️</button>
+            </div>
           </div>
-          {escuchando && <p style={{ margin: '0 0 8px', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
-          {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
-          <div style={{ marginBottom: 4 }} />
-          {resultados.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <b>Resultados</b>
-              <button onClick={limpiar} style={{ fontSize: 14, padding: '6px 10px', border: '1px solid #ccc', borderRadius: 8, background: '#fff' }}>✖ Limpiar</button>
-            </div>
-          )}
-          {resultados.map((r, i) => (
-            <div key={'r' + i} onClick={() => elegirResultado(r)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', cursor: 'pointer' }}>
-              <span style={{ fontSize: 14 }}>
-                <b style={{ color: '#1a73e8' }}>{i + 1}.</b> {r.nombre}
-                {aqui && <span style={{ color: '#777' }}> · a {(metros(aqui, r) / 1000).toFixed(1)} km de ti</span>}
-              </span>
-              <button onClick={(e) => { e.stopPropagation(); elegirResultado(r) }} style={{ flexShrink: 0, fontSize: 15, padding: '8px 12px', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>Ver en mapa</button>
-            </div>
+        ))}
+        <button onClick={guardarLugar} style={{ borderRadius: 18, padding: 12, border: '2px dashed rgba(31,41,55,0.35)', background: 'rgba(255,255,255,0.55)', color: '#1f2937', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 120, cursor: 'pointer' }}>
+          <span style={{ fontSize: 28 }}>➕</span>
+          <span style={{ fontSize: 14, fontWeight: 600 }}>Guardar donde estoy</span>
+        </button>
+      </div>
+
+      {/* Buscar otro destino */}
+      <div style={tarjeta}>
+        <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 10 }}>🔎 Otro destino</div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+          <input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && buscar()}
+            placeholder="Calle y número, comuna"
+            style={{ flex: 1, minWidth: 0, width: 0, boxSizing: 'border-box', fontSize: 16, padding: '12px 14px', borderRadius: 14, border: '1px solid #d1d5db', background: '#f9fafb' }}
+          />
+          <button onClick={() => buscar()} style={{ ...boton, flexShrink: 0, padding: '12px 14px', background: '#1f2937', color: '#fff' }}>{buscando ? '...' : 'Buscar'}</button>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={() => setEligiendo(true)} style={{ ...boton, flex: 1, minWidth: 0, background: '#f3f4f6' }}>📍 En el mapa</button>
+          <button
+            onClick={escuchar}
+            disabled={!Reconocer || escuchando}
+            style={{ ...boton, flex: 1, minWidth: 0, background: escuchando ? '#d93025' : '#1a73e8', color: '#fff', opacity: Reconocer ? 1 : 0.4 }}
+          >
+            {escuchando ? 'Escuchando...' : '🎤 Hablar'}
+          </button>
+        </div>
+        {escuchando && <p style={{ margin: '10px 0 0', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
+        {!Reconocer && <p style={{ margin: '10px 0 0', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
+      </div>
+
+      {/* Iniciar viaje */}
+      <div style={tarjeta}>
+        <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 10 }}>🚦 Grabar un viaje</div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 10, background: '#f3f4f6', padding: 4, borderRadius: 14 }}>
+          {[['Auto', '🚗'], ['Camión', '🚛']].map(([v, ic]) => (
+            <button key={v} onClick={() => setVehiculo(v)} style={{ ...boton, flex: 1, padding: '10px 8px', background: vehiculo === v ? '#fff' : 'transparent', boxShadow: vehiculo === v ? '0 2px 6px rgba(0,0,0,0.15)' : 'none', color: '#1f2937' }}>
+              {ic} {v}
+            </button>
           ))}
-          <h2>Lugares favoritos</h2>
-          <button onClick={guardarLugar} style={{ fontSize: 18, padding: 10, marginBottom: 12 }}>⭐ Guardar este lugar</button>
-          {favoritos.map((f, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
-              <span style={{ fontWeight: 'bold', fontSize: 16 }}>
-                ⭐ {f.nombre}
-                {f.rutaFija && (
-                  <div style={{ fontWeight: 'normal', fontSize: 12, color: '#34a853' }}>
-                    🛣️ Con tu ruta{' '}
-                    <button onClick={() => quitarRutaFija(i)} style={{ fontSize: 11, padding: '2px 6px', border: '1px solid #ccc', borderRadius: 6, background: '#fff' }}>Quitar</button>
-                  </div>
-                )}
-              </span>
-              <span>
-                <button onClick={() => navegar(f)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
-                <button onClick={() => irA(f)} style={{ fontSize: 13, padding: '8px 10px', marginRight: 8, border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}>Maps</button>
-                <button onClick={() => borrarLugar(i)} style={{ fontSize: 16, padding: '8px 10px', border: 'none', borderRadius: 8 }}>🗑️</button>
-              </span>
-            </div>
-          ))}
-        </>
-      )}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2>Mis viajes</h2>
+        </div>
+        <button onClick={iniciar} style={{ ...boton, width: '100%', padding: 16, fontSize: 18, background: 'linear-gradient(180deg, #3cba5f, #2e9e4f)', color: '#fff', boxShadow: '0 6px 14px rgba(46,158,79,0.35)' }}>▶ Iniciar viaje</button>
+      </div>
+
+      {/* Mis viajes */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '4px 4px 8px' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: 0.5 }}>Mis viajes</div>
         {viajes.length > 0 && (
-          <button onClick={borrarTodos} style={{ fontSize: 13, padding: '6px 10px', border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}>Borrar todos</button>
+          <button onClick={borrarTodos} style={{ fontSize: 12, padding: '6px 10px', border: 'none', borderRadius: 8, background: 'rgba(255,255,255,0.7)' }}>Borrar todos</button>
         )}
       </div>
+      {viajes.length === 0 && <div style={{ ...tarjeta, color: '#6b7280', fontSize: 14 }}>Todavía no hay viajes grabados.</div>}
       {viajes.map((v, i) => {
         const [fecha, horaIni] = (v.inicio || '').split(', ')
         const horaFin = (v.fin || '').split(', ')[1]
         return (
-          <div key={i} style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+          <div key={i} style={{ ...tarjeta, padding: 14, marginBottom: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontWeight: 'bold', fontSize: 16 }}>{v.vehiculo === 'Auto' ? '🚗' : '🚛'} {v.vehiculo}</span>
               <span>
                 <span style={{ fontWeight: 'bold', fontSize: 20, color: '#1a73e8', marginRight: 8 }}>{v.km} km</span>
-                <button onClick={() => borrarViaje(i)} style={{ fontSize: 14, padding: '4px 8px', border: 'none', borderRadius: 8 }}>🗑️</button>
+                <button onClick={() => borrarViaje(i)} style={{ fontSize: 14, padding: '4px 8px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}>🗑️</button>
               </span>
             </div>
             {v.puntos?.length > 1 && (
@@ -888,7 +900,7 @@ function App() {
                   <div>{resumen}</div>
                   <button
                     onClick={() => setAbierto(abierto === i ? null : i)}
-                    style={{ marginTop: 6, fontSize: 13, padding: '4px 10px', border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}
+                    style={{ marginTop: 6, fontSize: 13, padding: '4px 10px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}
                   >
                     {abierto === i ? 'Ocultar calles' : `Ver ${lista.length} calles`}
                   </button>
