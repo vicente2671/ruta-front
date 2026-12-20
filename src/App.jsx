@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
-import { MapContainer, TileLayer, Polyline, CircleMarker, useMap, useMapEvents } from 'react-leaflet'
+import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, useMap, useMapEvents } from 'react-leaflet'
+import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { metros, distanciaARuta, calcularRuta, buscarDireccion, enMetros, hablar } from './nav'
 
@@ -102,6 +103,30 @@ function CentrarAqui({ aqui, centrado }) {
   return null
 }
 
+function pinNumero(n, activo) {
+  return L.divIcon({
+    className: '',
+    iconSize: [30, 30],
+    iconAnchor: [15, 30],
+    html: `<div style="width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${activo ? '#d93025' : '#1a73e8'};border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center"><span style="transform:rotate(45deg);color:#fff;font-weight:bold;font-size:14px">${n}</span></div>`,
+  })
+}
+
+// Mueve el mapa a un punto o encuadra varios (resultados de búsqueda)
+function Volar({ pedido }) {
+  const map = useMap()
+  useEffect(() => {
+    if (!pedido) return
+    if (pedido.puntos.length === 1) {
+      const p = pedido.puntos[0]
+      map.flyTo([p.lat, p.lng], 17, { duration: 0.8 })
+    } else if (pedido.puntos.length > 1) {
+      map.fitBounds(pedido.puntos.map((p) => [p.lat, p.lng]), { padding: [40, 40], maxZoom: 17 })
+    }
+  }, [pedido, map])
+  return null
+}
+
 function TocarMapa({ activo, permitido, alTocar }) {
   useMapEvents({
     click(e) {
@@ -159,6 +184,7 @@ function App() {
   const [encuadre, setEncuadre] = useState(0)
   const reanudar = useRef(null)
   const mapaCaja = useRef(null)
+  const [volar, setVolar] = useState(null)
   useEffect(() => {
     if (destino && !inicio) mapaCaja.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [destino, inicio])
@@ -375,7 +401,12 @@ function App() {
       const r = await buscarDireccion(texto)
       setResultados(r)
       if (!r.length) setError('No encontré esa dirección')
-      else setError('')
+      else {
+        setError('')
+        setDestino(null)
+        setVolar({ puntos: r })
+        mapaCaja.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
       return r
     } catch {
       setError('No pude buscar la dirección')
@@ -420,14 +451,13 @@ function App() {
       })
       if (fav) {
         setResultados([])
-        setDestino(fav)
+        elegirResultado(fav)
         decir(`${fav.nombre} listo. Toca Navegar.`)
         return
       }
       const r = await buscar(dicho)
       if (r.length === 1) {
-        setDestino(r[0])
-        setResultados([])
+        elegirResultado(r[0])
         decir(`Encontré ${r[0].nombre.split(',')[0]}. Toca Navegar.`)
       } else if (r.length > 1) {
         decir(`Encontré ${r.length} lugares. Elige uno.`)
@@ -464,6 +494,11 @@ function App() {
   function guardarFavoritos(lista) {
     setFavoritos(lista)
     localStorage.setItem('favoritos', JSON.stringify(lista))
+  }
+
+  function elegirResultado(r) {
+    setDestino(r)
+    setVolar({ puntos: [r] })
   }
 
   async function elegirPunto(p) {
@@ -569,6 +604,15 @@ function App() {
           />
           {ruta && <Polyline positions={ruta.linea.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#34a853', weight: 7, opacity: 0.75 }} />}
           {destino && <CircleMarker center={[destino.lat, destino.lng]} radius={10} pathOptions={{ color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }} />}
+          {!inicio && resultados.map((r, i) => (
+            <Marker
+              key={'m' + i + r.lat}
+              position={[r.lat, r.lng]}
+              icon={pinNumero(i + 1, destino && destino.lat === r.lat && destino.lng === r.lng)}
+              eventHandlers={{ click: () => elegirResultado(r) }}
+            />
+          ))}
+          <Volar pedido={volar} />
           <TocarMapa activo={eligiendo && !inicio} permitido={!inicio} alTocar={elegirPunto} />
           {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
           {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
@@ -597,6 +641,11 @@ function App() {
           <div style={{ position: 'absolute', top: 10, left: 10, right: 10, zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fbbc04', borderRadius: 12, padding: '10px 12px', boxShadow: '0 4px 14px rgba(0,0,0,0.25)', fontWeight: 'bold' }}>
             <span>👆 Toca el punto de destino en el mapa</span>
             <button onClick={() => setEligiendo(false)} style={{ flexShrink: 0, fontSize: 14, padding: '6px 10px', border: 'none', borderRadius: 8, background: '#fff' }}>Cancelar</button>
+          </div>
+        )}
+        {!inicio && !destino && !eligiendo && resultados.length > 1 && (
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 12, padding: 10, boxShadow: '0 4px 14px rgba(0,0,0,0.3)', fontSize: 15 }}>
+            Encontré {resultados.length} lugares. Toca el pin que corresponde.
           </div>
         )}
         {!inicio && destino && !eligiendo && (
@@ -684,12 +733,12 @@ function App() {
           {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
           <div style={{ marginBottom: 4 }} />
           {resultados.map((r, i) => (
-            <div key={'r' + i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+            <div key={'r' + i} onClick={() => elegirResultado(r)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', cursor: 'pointer' }}>
               <span style={{ fontSize: 14 }}>
-                {r.nombre}
+                <b style={{ color: '#1a73e8' }}>{i + 1}.</b> {r.nombre}
                 {aqui && <span style={{ color: '#777' }}> · a {(metros(aqui, r) / 1000).toFixed(1)} km de ti</span>}
               </span>
-              <button onClick={() => navegar(r)} style={{ fontSize: 16, padding: '8px 14px', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
+              <button onClick={(e) => { e.stopPropagation(); elegirResultado(r) }} style={{ flexShrink: 0, fontSize: 15, padding: '8px 12px', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>Ver en mapa</button>
             </div>
           ))}
           <h2>Lugares favoritos</h2>

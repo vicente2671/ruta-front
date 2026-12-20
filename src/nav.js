@@ -112,23 +112,56 @@ export async function calcularRuta(desde, hasta) {
 }
 
 // Busca una dirección en Chile (Nominatim, el mismo servicio que ya usa la app)
+function aLugar(x) {
+  const a = x.address || {}
+  const calle = [a.road || x.name, a.house_number].filter(Boolean).join(' ')
+  const sector = a.neighbourhood || a.suburb || a.quarter || a.hamlet
+  const comuna = a.city || a.town || a.village || a.municipality
+  const partes = [calle, sector, comuna].filter(Boolean)
+  return {
+    nombre: partes.length ? [...new Set(partes)].join(', ') : x.display_name.split(',').slice(0, 3).join(','),
+    lat: parseFloat(x.lat),
+    lng: parseFloat(x.lon),
+    conNumero: !!a.house_number,
+  }
+}
+
+const BASE = 'https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=cl&limit=5'
+
+// Busca una dirección en Chile (Nominatim). Prueba también sin el cero
+// inicial del número (el dictado lo cambia) y separando calle y comuna.
 export async function buscarDireccion(texto) {
-  const r = await fetch(
-    `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=cl&limit=5&q=${encodeURIComponent(texto)}`
-  )
-  const d = await r.json()
-  return d.map((x) => {
-    const a = x.address || {}
-    const calle = [a.road || x.name, a.house_number].filter(Boolean).join(' ')
-    const sector = a.neighbourhood || a.suburb || a.quarter || a.hamlet
-    const comuna = a.city || a.town || a.village || a.municipality
-    const partes = [calle, sector, comuna].filter(Boolean)
-    return {
-      nombre: partes.length ? [...new Set(partes)].join(', ') : x.display_name.split(',').slice(0, 3).join(','),
-      lat: parseFloat(x.lat),
-      lng: parseFloat(x.lon),
+  const urls = [`${BASE}&q=${encodeURIComponent(texto)}`]
+  const sinCero = texto.replace(/\b0+(\d)/g, '$1')
+  if (sinCero !== texto) urls.push(`${BASE}&q=${encodeURIComponent(sinCero)}`)
+  const coma = texto.indexOf(',')
+  if (coma > 0) {
+    const street = texto.slice(0, coma).trim()
+    const city = texto.slice(coma + 1).trim()
+    urls.push(`${BASE}&street=${encodeURIComponent(street)}&city=${encodeURIComponent(city)}`)
+  }
+  const vistos = new Set()
+  const todos = []
+  for (const url of urls) {
+    try {
+      const r = await fetch(url)
+      const d = await r.json()
+      for (const x of d) {
+        const l = aLugar(x)
+        const k = l.lat.toFixed(4) + ',' + l.lng.toFixed(4)
+        if (vistos.has(k)) continue
+        vistos.add(k)
+        todos.push(l)
+      }
+    } catch {
+      // probar la siguiente forma
     }
-  })
+    // Si ya hay uno con número exacto, no hace falta seguir
+    if (todos.some((l) => l.conNumero)) break
+  }
+  // Los que traen número primero
+  todos.sort((a, b) => Number(b.conNumero) - Number(a.conNumero))
+  return todos.slice(0, 6)
 }
 
 // Texto de distancia para decir en voz alta
