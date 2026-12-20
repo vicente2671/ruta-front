@@ -708,11 +708,13 @@ function App() {
       </div>
       {!inicio && (
         <>
-          <select value={vehiculo} onChange={(e) => setVehiculo(e.target.value)} style={{ fontSize: 20, padding: 8, marginRight: 8 }}>
-            <option>Auto</option>
-            <option>Camión</option>
-          </select>
-          <button onClick={iniciar} style={{ fontSize: 24, padding: 16 }}>Iniciar viaje</button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', width: '100%', boxSizing: 'border-box' }}>
+            <select value={vehiculo} onChange={(e) => setVehiculo(e.target.value)} style={{ flex: 1, minWidth: 0, height: 48, boxSizing: 'border-box', fontSize: 17, padding: '0 10px', borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>
+              <option>Auto</option>
+              <option>Camión</option>
+            </select>
+            <button onClick={iniciar} style={{ flex: 2, minWidth: 0, height: 48, boxSizing: 'border-box', fontSize: 17, fontWeight: 'bold', padding: '0 12px', borderRadius: 8, border: 'none', background: '#34a853', color: '#fff' }}>▶ Iniciar viaje</button>
+          </div>
         </>
       )}
       {error && <p>{error}</p>}
