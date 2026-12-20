@@ -114,7 +114,7 @@ function App() {
     () => JSON.parse(localStorage.getItem('viajes') || '[]')
   )
   const [error, setError] = useState('')
-  const [vehiculo, setVehiculo] = useState('Camión')
+  const [vehiculo, setVehiculo] = useState('Auto')
   const [abierto, setAbierto] = useState(null)
   const [favoritos, setFavoritos] = useState(
     () => JSON.parse(localStorage.getItem('favoritos') || '[]')
@@ -584,8 +584,8 @@ function App() {
       {!inicio && (
         <>
           <select value={vehiculo} onChange={(e) => setVehiculo(e.target.value)} style={{ fontSize: 20, padding: 8, marginRight: 8 }}>
-            <option>Camión</option>
             <option>Auto</option>
+            <option>Camión</option>
           </select>
           <button onClick={iniciar} style={{ fontSize: 24, padding: 16 }}>Iniciar viaje</button>
         </>
