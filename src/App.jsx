@@ -102,6 +102,7 @@ function App() {
   const [buscando, setBuscando] = useState(false)
   const nav = useRef({ ruta: null, destino: null, idx: 0, dicho: new Set(), fuera: 0, ultimoRecalculo: 0, calculando: false, llego: false, minDist: Infinity })
   const silencioRef = useRef(silencio)
+  const precision = useRef(0)
 
   // Sin viaje: mostrar dónde estoy apenas se abre la app (y al terminar un viaje)
   useEffect(() => {
@@ -124,6 +125,7 @@ function App() {
     watchId.current = navigator.geolocation.watchPosition(
       async (pos) => {
         const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
+        precision.current = pos.coords.accuracy
         setPuntos((prev) => [...prev, p])
         guiar(p)
         const ahora = Date.now()
@@ -174,7 +176,10 @@ function App() {
     }
 
     // Fuera de la ruta: recalcular
-    if (distanciaARuta(p, n.ruta.linea) > 60) n.fuera++
+    // Con GPS impreciso (por ejemplo dentro de la casa) no se cuenta como salirse
+    if (precision.current > 40) {
+      // nada
+    } else if (distanciaARuta(p, n.ruta.linea) > 60) n.fuera++
     else n.fuera = 0
     if (n.fuera >= 3 && !n.calculando && Date.now() - n.ultimoRecalculo > 20000) {
       recalcular(p)
@@ -288,18 +293,77 @@ function App() {
     else hablar('Voz activada')
   }
 
-  async function buscar() {
-    if (!busqueda.trim()) return
+  async function buscar(texto = busqueda) {
+    if (!texto.trim()) return []
     setBuscando(true)
     try {
-      const r = await buscarDireccion(busqueda)
+      const r = await buscarDireccion(texto)
       setResultados(r)
       if (!r.length) setError('No encontré esa dirección')
       else setError('')
+      return r
     } catch {
       setError('No pude buscar la dirección')
+      return []
     } finally {
       setBuscando(false)
+    }
+  }
+
+  // Micrófono: dictar el destino
+  const Reconocer = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+  const [escuchando, setEscuchando] = useState(false)
+
+  function normal(t) {
+    return (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.,!?¿¡]/g, '').trim()
+  }
+
+  function escuchar() {
+    if (!Reconocer) return
+    window.speechSynthesis?.cancel()
+    const rec = new Reconocer()
+    rec.lang = 'es-CL'
+    rec.interimResults = false
+    rec.maxAlternatives = 1
+    rec.onstart = () => setEscuchando(true)
+    rec.onend = () => setEscuchando(false)
+    rec.onerror = (e) => {
+      setEscuchando(false)
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setError('Falta dar permiso al micrófono')
+      else if (e.error === 'no-speech') setError('No te escuché, prueba otra vez')
+      else setError('No pude usar el micrófono')
+    }
+    rec.onresult = async (e) => {
+      const dicho = e.results[0][0].transcript.trim()
+      setBusqueda(dicho)
+      setError('')
+      // ¿Dijo el nombre de un favorito? ("trabajo", "ir al trabajo")
+      const t = normal(dicho)
+      const fav = favoritos.find((f) => {
+        const n = normal(f.nombre)
+        return n && (t === n || t.includes(n))
+      })
+      if (fav) {
+        setResultados([])
+        setDestino(fav)
+        decir(`${fav.nombre} listo. Toca Navegar.`)
+        return
+      }
+      const r = await buscar(dicho)
+      if (r.length === 1) {
+        setDestino(r[0])
+        setResultados([])
+        decir(`Encontré ${r[0].nombre.split(',')[0]}. Toca Navegar.`)
+      } else if (r.length > 1) {
+        decir(`Encontré ${r.length} lugares. Elige uno.`)
+      } else {
+        decir('No encontré esa dirección')
+      }
+    }
+    try {
+      rec.start()
+    } catch {
+      setError('No pude usar el micrófono')
     }
   }
 
@@ -462,8 +526,18 @@ function App() {
               placeholder="Calle y número, comuna"
               style={{ flex: 1, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc' }}
             />
-            <button onClick={buscar} style={{ fontSize: 16, padding: '8px 14px', borderRadius: 8 }}>{buscando ? '...' : 'Buscar'}</button>
+            <button
+              onClick={escuchar}
+              disabled={!Reconocer || escuchando}
+              title={Reconocer ? 'Decir el destino' : 'Este navegador no reconoce la voz'}
+              style={{ fontSize: 20, padding: '8px 12px', borderRadius: 8, border: 'none', background: escuchando ? '#d93025' : '#1a73e8', color: '#fff', opacity: Reconocer ? 1 : 0.4 }}
+            >
+              🎤
+            </button>
+            <button onClick={() => buscar()} style={{ fontSize: 16, padding: '8px 14px', borderRadius: 8 }}>{buscando ? '...' : 'Buscar'}</button>
           </div>
+          {escuchando && <p style={{ margin: '0 0 8px', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
+          {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
           <button onClick={() => setEligiendo(!eligiendo)} style={{ fontSize: 16, padding: 10, marginBottom: 12, borderRadius: 8, background: eligiendo ? '#fbbc04' : undefined }}>
             {eligiendo ? 'Toca el mapa para elegir el destino' : '📍 Elegir en el mapa'}
           </button>
