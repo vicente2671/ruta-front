@@ -610,12 +610,14 @@ function App() {
               🎤
             </button>
           </div>
-          <button onClick={() => buscar()} style={{ display: 'block', width: '100%', boxSizing: 'border-box', fontSize: 16, padding: 10, marginBottom: 8, borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? 'Buscando...' : '🔍 Buscar'}</button>
           {escuchando && <p style={{ margin: '0 0 8px', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
           {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
-          <button onClick={() => setEligiendo(!eligiendo)} style={{ fontSize: 16, padding: 10, marginBottom: 12, borderRadius: 8, background: eligiendo ? '#fbbc04' : undefined }}>
-            {eligiendo ? 'Toca el mapa para elegir el destino' : '📍 Elegir en el mapa'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12, width: '100%', boxSizing: 'border-box' }}>
+            <button onClick={() => setEligiendo(!eligiendo)} style={{ flex: 1, minWidth: 0, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc', background: eligiendo ? '#fbbc04' : '#fff' }}>
+              {eligiendo ? 'Toca el mapa' : '📍 Elegir en el mapa'}
+            </button>
+            <button onClick={() => buscar()} style={{ flex: 1, minWidth: 0, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? 'Buscando...' : '🔍 Buscar'}</button>
+          </div>
           {resultados.map((r, i) => (
             <div key={'r' + i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
               <span style={{ fontSize: 14 }}>
