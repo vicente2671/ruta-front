@@ -32,11 +32,45 @@ async function nombreCalle(p) {
   }
 }
 
-function Seguir({ punto, full }) {
+function Seguir({ punto, full, siguiendo, setSiguiendo, encuadre, ruta, primero }) {
   const map = useMap()
+  const programado = useRef(0)
+  const zoomSeguir = useRef(16)
+
+  // Si él mueve o hace zoom con los dedos, deja de seguirlo
+  useMapEvents({
+    dragstart() {
+      setSiguiendo(false)
+    },
+    zoomstart() {
+      if (Date.now() - programado.current > 800) setSiguiendo(false)
+    },
+  })
+
   useEffect(() => {
-    if (punto) map.setView([punto.lat, punto.lng], 16)
-  }, [punto, map])
+    if (punto && siguiendo) {
+      programado.current = Date.now()
+      map.setView([punto.lat, punto.lng], zoomSeguir.current)
+    }
+  }, [punto, siguiendo, map])
+
+  // Al volver a seguir, zoom de manejo
+  useEffect(() => {
+    if (siguiendo) zoomSeguir.current = 16
+  }, [siguiendo])
+
+  // Encuadrar la ruta completa (dejando espacio para el letrero de arriba y el panel de abajo)
+  const datos = useRef({})
+  datos.current = { ruta, primero }
+  useEffect(() => {
+    const { ruta: r, primero: yo } = datos.current
+    if (!encuadre || !r?.linea?.length) return
+    const pts = r.linea.map((q) => [q.lat, q.lng])
+    if (yo) pts.push([yo.lat, yo.lng])
+    programado.current = Date.now()
+    map.fitBounds(pts, { paddingTopLeft: [24, 150], paddingBottomRight: [24, 120] })
+  }, [encuadre, map])
+
   useEffect(() => {
     const t = setTimeout(() => map.invalidateSize(), 300)
     return () => clearTimeout(t)
@@ -103,6 +137,9 @@ function App() {
   const nav = useRef({ ruta: null, destino: null, idx: 0, dicho: new Set(), fuera: 0, ultimoRecalculo: 0, calculando: false, llego: false, minDist: Infinity })
   const silencioRef = useRef(silencio)
   const precision = useRef(0)
+  const [siguiendo, setSiguiendo] = useState(true)
+  const [encuadre, setEncuadre] = useState(0)
+  const reanudar = useRef(null)
 
   // Sin viaje: mostrar dónde estoy apenas se abre la app (y al terminar un viaje)
   useEffect(() => {
@@ -119,6 +156,8 @@ function App() {
   function iniciar() {
     document.documentElement.requestFullscreen?.()?.catch(() => {})
     navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
+    clearTimeout(reanudar.current)
+    setSiguiendo(true)
     setPuntos([])
     setCalles([])
     setInicio(new Date().toLocaleString('es-CL'))
@@ -263,6 +302,7 @@ function App() {
     try {
       const r = await calcularRuta(desde, dest)
       ponerRuta(r)
+      verRutaCompleta(8000)
       const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
       const paso = r.pasos[nav.current.idx]
       decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso ? ` Luego, ${minus(paso.texto)}.` : ''))
@@ -273,6 +313,19 @@ function App() {
       n.calculando = false
       n.ultimoRecalculo = Date.now()
     }
+  }
+
+  // Muestra toda la ruta. Con "volverEn" vuelve a seguirte solo después de ese tiempo.
+  function verRutaCompleta(volverEn) {
+    clearTimeout(reanudar.current)
+    setSiguiendo(false)
+    setEncuadre((x) => x + 1)
+    if (volverEn) reanudar.current = setTimeout(() => setSiguiendo(true), volverEn)
+  }
+
+  function seguirme() {
+    clearTimeout(reanudar.current)
+    setSiguiendo(true)
   }
 
   function quitarRuta() {
@@ -369,6 +422,7 @@ function App() {
 
   function terminar() {
     quitarRuta()
+    seguirme()
     navigator.geolocation.clearWatch(watchId.current)
     wakeLock.current?.release(); wakeLock.current = null
     if (document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {})
@@ -481,7 +535,15 @@ function App() {
             />
           )}
           {!inicio && <CentrarAqui aqui={aqui} centrado={centrado} />}
-          <Seguir punto={ultimo} full={!!inicio} />
+          <Seguir
+            punto={ultimo}
+            full={!!inicio}
+            siguiendo={siguiendo || !inicio}
+            setSiguiendo={(v) => { if (!v) clearTimeout(reanudar.current); setSiguiendo(v) }}
+            encuadre={encuadre}
+            ruta={ruta}
+            primero={ultimo}
+          />
         </MapContainer>
         {inicio && destino && (
           <div style={{ position: 'absolute', top: 12, left: 12, right: 12, zIndex: 1100, display: 'flex', gap: 8, alignItems: 'stretch' }}>
@@ -493,6 +555,20 @@ function App() {
               <button onClick={cambiarSilencio} style={{ fontSize: 24, padding: '6px 10px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.9)' }}>{silencio ? '🔇' : '🔊'}</button>
               <button onClick={quitarRuta} style={{ fontSize: 13, padding: '6px 8px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.9)' }}>Quitar ruta</button>
             </div>
+          </div>
+        )}
+        {inicio && (ruta || !siguiendo) && (
+          <div style={{ position: 'absolute', left: 12, bottom: 12, zIndex: 1100, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {ruta && (
+              <button onClick={() => verRutaCompleta()} style={{ fontSize: 12, padding: '6px 8px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.92)', boxShadow: '0 2px 8px rgba(0,0,0,0.25)' }}>
+                <div style={{ fontSize: 22 }}>🗺️</div>Ruta
+              </button>
+            )}
+            {!siguiendo && (
+              <button onClick={seguirme} style={{ fontSize: 12, padding: '6px 8px', border: 'none', borderRadius: 12, background: 'rgba(26,115,232,0.95)', color: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,0.25)' }}>
+                <div style={{ fontSize: 22 }}>📍</div>Seguirme
+              </button>
+            )}
           </div>
         )}
         {inicio && (
@@ -518,23 +594,23 @@ function App() {
       {!inicio && (
         <>
           <h2>Ir a un destino (con voz)</h2>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8, width: '100%', boxSizing: 'border-box' }}>
             <input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && buscar()}
               placeholder="Calle y número, comuna"
-              style={{ flex: 1, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc' }}
+              style={{ flex: 1, minWidth: 0, width: 0, boxSizing: 'border-box', fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc' }}
             />
             <button
               onClick={escuchar}
               disabled={!Reconocer || escuchando}
               title={Reconocer ? 'Decir el destino' : 'Este navegador no reconoce la voz'}
-              style={{ fontSize: 20, padding: '8px 12px', borderRadius: 8, border: 'none', background: escuchando ? '#d93025' : '#1a73e8', color: '#fff', opacity: Reconocer ? 1 : 0.4 }}
+              style={{ flexShrink: 0, fontSize: 20, padding: '8px 12px', borderRadius: 8, border: 'none', background: escuchando ? '#d93025' : '#1a73e8', color: '#fff', opacity: Reconocer ? 1 : 0.4 }}
             >
               🎤
             </button>
-            <button onClick={() => buscar()} style={{ fontSize: 16, padding: '8px 14px', borderRadius: 8 }}>{buscando ? '...' : 'Buscar'}</button>
+            <button onClick={() => buscar()} title="Buscar" style={{ flexShrink: 0, fontSize: 20, padding: '8px 12px', borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? '⏳' : '🔍'}</button>
           </div>
           {escuchando && <p style={{ margin: '0 0 8px', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
           {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
@@ -543,7 +619,10 @@ function App() {
           </button>
           {resultados.map((r, i) => (
             <div key={'r' + i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
-              <span style={{ fontSize: 14 }}>{r.nombre}</span>
+              <span style={{ fontSize: 14 }}>
+                {r.nombre}
+                {aqui && <span style={{ color: '#777' }}> · a {(metros(aqui, r) / 1000).toFixed(1)} km de ti</span>}
+              </span>
               <button onClick={() => navegar(r)} style={{ fontSize: 16, padding: '8px 14px', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
             </div>
           ))}

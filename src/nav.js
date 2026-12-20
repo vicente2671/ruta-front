@@ -114,14 +114,21 @@ export async function calcularRuta(desde, hasta) {
 // Busca una dirección en Chile (Nominatim, el mismo servicio que ya usa la app)
 export async function buscarDireccion(texto) {
   const r = await fetch(
-    `https://nominatim.openstreetmap.org/search?format=json&countrycodes=cl&limit=5&q=${encodeURIComponent(texto)}`
+    `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=cl&limit=5&q=${encodeURIComponent(texto)}`
   )
   const d = await r.json()
-  return d.map((x) => ({
-    nombre: x.display_name.split(',').slice(0, 3).join(','),
-    lat: parseFloat(x.lat),
-    lng: parseFloat(x.lon),
-  }))
+  return d.map((x) => {
+    const a = x.address || {}
+    const calle = [a.road || x.name, a.house_number].filter(Boolean).join(' ')
+    const sector = a.neighbourhood || a.suburb || a.quarter || a.hamlet
+    const comuna = a.city || a.town || a.village || a.municipality
+    const partes = [calle, sector, comuna].filter(Boolean)
+    return {
+      nombre: partes.length ? [...new Set(partes)].join(', ') : x.display_name.split(',').slice(0, 3).join(','),
+      lat: parseFloat(x.lat),
+      lng: parseFloat(x.lon),
+    }
+  })
 }
 
 // Texto de distancia para decir en voz alta
