@@ -593,8 +593,7 @@ function App() {
       {error && <p>{error}</p>}
       {!inicio && (
         <>
-          <h2>Ir a un destino (con voz)</h2>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8, width: '100%', boxSizing: 'border-box' }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 16, marginBottom: 8, width: '100%', boxSizing: 'border-box' }}>
             <input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
@@ -610,8 +609,8 @@ function App() {
             >
               🎤
             </button>
-            <button onClick={() => buscar()} title="Buscar" style={{ flexShrink: 0, fontSize: 20, padding: '8px 12px', borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? '⏳' : '🔍'}</button>
           </div>
+          <button onClick={() => buscar()} style={{ display: 'block', width: '100%', boxSizing: 'border-box', fontSize: 16, padding: 10, marginBottom: 8, borderRadius: 8, border: '1px solid #ccc', background: '#fff' }}>{buscando ? 'Buscando...' : '🔍 Buscar'}</button>
           {escuchando && <p style={{ margin: '0 0 8px', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
           {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
           <button onClick={() => setEligiendo(!eligiendo)} style={{ fontSize: 16, padding: 10, marginBottom: 12, borderRadius: 8, background: eligiendo ? '#fbbc04' : undefined }}>
