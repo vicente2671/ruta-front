@@ -79,16 +79,43 @@ function textoPaso(s) {
 }
 
 // Pide la ruta en auto desde "desde" hasta "hasta" ({lat, lng})
-export async function calcularRuta(desde, hasta) {
+// Cuántas veces la ruta pasa por autopista
+function tramosAutopista(ruta) {
+  let n = 0
+  for (const s of ruta.legs[0].steps) {
+    for (const x of s.intersections || []) if (x.classes?.includes('motorway')) n++
+  }
+  return n
+}
+
+async function pedirOsrm(desde, hasta, extra) {
   const url =
     `https://router.project-osrm.org/route/v1/driving/` +
     `${desde.lng},${desde.lat};${hasta.lng},${hasta.lat}` +
-    `?overview=full&geometries=geojson&steps=true`
+    `?overview=full&geometries=geojson&steps=true${extra}`
   const r = await fetch(url)
-  if (!r.ok) throw new Error('sin ruta')
-  const d = await r.json()
-  if (d.code !== 'Ok' || !d.routes?.length) throw new Error('sin ruta')
-  const ruta = d.routes[0]
+  const d = await r.json().catch(() => null)
+  if (!d || d.code !== 'Ok' || !d.routes?.length) return null
+  return d.routes
+}
+
+// Por defecto evita autopistas (va por caleteras y calles)
+export async function calcularRuta(desde, hasta, { evitarAutopistas = true } = {}) {
+  let ruta = null
+  if (evitarAutopistas) {
+    const sin = await pedirOsrm(desde, hasta, '&exclude=motorway')
+    if (sin) ruta = sin[0]
+    else {
+      // Si el servidor no acepta "exclude", elegir la alternativa con menos autopista
+      const alt = await pedirOsrm(desde, hasta, '&alternatives=3')
+      if (alt) ruta = [...alt].sort((x, y) => tramosAutopista(x) - tramosAutopista(y))[0]
+    }
+  }
+  if (!ruta) {
+    const normal = await pedirOsrm(desde, hasta, '')
+    if (!normal) throw new Error('sin ruta')
+    ruta = normal[0]
+  }
   const linea = ruta.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }))
   const pasos = []
   for (const s of ruta.legs[0].steps) {
