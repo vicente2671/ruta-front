@@ -634,7 +634,6 @@ function App() {
               </span>
             </div>
           )}
-          <button onClick={cambiarSilencio} style={{ fontSize: 14, padding: '6px 10px', marginBottom: 8, borderRadius: 8 }}>{silencio ? '🔇 Voz apagada (tocar para activar)' : '🔊 Voz activada'}</button>
           <h2>Lugares favoritos</h2>
           <button onClick={guardarLugar} style={{ fontSize: 18, padding: 10, marginBottom: 12 }}>⭐ Guardar este lugar</button>
           {favoritos.map((f, i) => (
