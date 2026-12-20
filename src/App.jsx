@@ -186,6 +186,7 @@ function App() {
   const mapaCaja = useRef(null)
   const [volar, setVolar] = useState(null)
   const [guardarRuta, setGuardarRuta] = useState(null)
+  const [ultimoViaje, setUltimoViaje] = useState(null)
   useEffect(() => {
     if (!guardarRuta) return
     const t = setTimeout(() => document.getElementById('guardar-ruta')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400)
@@ -212,6 +213,8 @@ function App() {
     navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
     clearTimeout(reanudar.current)
     setSiguiendo(true)
+    setUltimoViaje(null)
+    setGuardarRuta(null)
     setPuntos([])
     setCalles([])
     setInicio(new Date().toLocaleString('es-CL'))
@@ -509,7 +512,8 @@ function App() {
       localStorage.setItem('viajes', JSON.stringify(livianos))
     }
     setInicio(null)
-    if (viaje.puntos.length > 1 && totalKm(puntos) > 0.2) setGuardarRuta({ puntos: viaje.puntos })
+    // No pregunta: solo deja disponible el botón "Guardar ruta" para este viaje
+    if (viaje.puntos.length > 1 && totalKm(puntos) > 0.2) setUltimoViaje({ puntos: viaje.puntos })
   }
 
   // Guardar un viaje grabado como la ruta de un favorito
@@ -517,6 +521,7 @@ function App() {
     const lista = favoritos.map((f, j) => (j === i ? { ...f, rutaFija: guardarRuta.puntos } : f))
     guardarFavoritos(lista)
     setGuardarRuta(null)
+    setUltimoViaje(null)
     decir(`Listo. Navegar a ${lista[i].nombre} va a usar este camino.`)
   }
 
@@ -526,6 +531,7 @@ function App() {
     const fin = guardarRuta.puntos[guardarRuta.puntos.length - 1]
     guardarFavoritos([...favoritos, { nombre, lat: fin.lat, lng: fin.lng, rutaFija: guardarRuta.puntos }])
     setGuardarRuta(null)
+    setUltimoViaje(null)
     decir(`Listo. Guardé ${nombre} con este camino.`)
   }
 
@@ -749,12 +755,17 @@ function App() {
           </div>
         )}
       </div>
+      {!inicio && ultimoViaje && !guardarRuta && (
+        <button onClick={() => setGuardarRuta({ puntos: ultimoViaje.puntos })} style={{ fontSize: 14, padding: '6px 12px', marginBottom: 10, border: '1px solid #34a853', color: '#1e7e34', borderRadius: 8, background: '#fff' }}>
+          🛣️ Guardar ruta
+        </button>
+      )}
       {!inicio && guardarRuta && (() => {
         const fin = guardarRuta.puntos[guardarRuta.puntos.length - 1]
         const orden = favoritos.map((f, i) => ({ f, i, d: metros(fin, f) })).sort((a, b) => a.d - b.d)
         return (
           <div id="guardar-ruta" style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.2)' }}>
-            <div style={{ fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>🛣️ ¿Guardar este camino como tu ruta?</div>
+            <div style={{ fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>🛣️ ¿A qué lugar es esta ruta?</div>
             <div style={{ fontSize: 14, color: '#555', marginBottom: 10 }}>Después, Navegar a ese lugar te lleva por aquí.</div>
             {orden.map(({ f, i, d }) => (
               <button key={i} onClick={() => asignarRuta(i)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', textAlign: 'left', fontSize: 16, padding: 10, marginBottom: 8, borderRadius: 8, border: '1px solid #ccc', background: d < 300 ? '#e8f0fe' : '#fff' }}>
