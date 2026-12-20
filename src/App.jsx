@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { metros, distanciaARuta, calcularRuta, buscarDireccion, enMetros, hablar } from './nav'
+import { metros, distanciaARuta, calcularRuta, calcularRutaPor, simplificar, buscarDireccion, enMetros, hablar } from './nav'
 
 function distanciaKm(a, b) {
   const R = 6371
@@ -185,6 +185,12 @@ function App() {
   const reanudar = useRef(null)
   const mapaCaja = useRef(null)
   const [volar, setVolar] = useState(null)
+  const [guardarRuta, setGuardarRuta] = useState(null)
+  useEffect(() => {
+    if (!guardarRuta) return
+    const t = setTimeout(() => document.getElementById('guardar-ruta')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400)
+    return () => clearTimeout(t)
+  }, [guardarRuta])
   useEffect(() => {
     if (destino && !inicio) mapaCaja.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [destino, inicio])
@@ -300,13 +306,19 @@ function App() {
     setIndicacion(prox ? { texto: prox.texto, m: null } : null)
   }
 
+  // Si el favorito tiene una ruta guardada (un viaje grabado), se navega por ahí
+  function rutaHacia(desde, dest) {
+    if (dest?.rutaFija?.length > 1) return calcularRutaPor(desde, dest.rutaFija, dest)
+    return calcularRuta(desde, dest)
+  }
+
   async function recalcular(p) {
     const n = nav.current
     n.calculando = true
     decir('Recalculando')
     setIndicacion({ texto: 'Recalculando ruta...', m: null })
     try {
-      ponerRuta(await calcularRuta(p, n.destino))
+      ponerRuta(await rutaHacia(p, n.destino))
     } catch {
       setIndicacion({ texto: 'No pude recalcular, sigo intentando', m: null })
     } finally {
@@ -348,7 +360,7 @@ function App() {
     setDestino(dest)
     setIndicacion({ texto: 'Calculando ruta...', m: null })
     try {
-      const r = await calcularRuta(desde, dest)
+      const r = await rutaHacia(desde, dest)
       ponerRuta(r)
       verRutaCompleta()
       const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
@@ -484,11 +496,42 @@ function App() {
       fin: new Date().toLocaleString('es-CL'),
       km: totalKm(puntos).toFixed(2),
       calles: calles.join(' → '),
+      puntos: simplificar(puntos),
     }
     const nuevos = [viaje, ...viajes]
     setViajes(nuevos)
-    localStorage.setItem('viajes', JSON.stringify(nuevos))
+    try {
+      localStorage.setItem('viajes', JSON.stringify(nuevos))
+    } catch {
+      // Si no cabe, guardar sin los trazos de los viajes antiguos
+      const livianos = nuevos.map((v, j) => (j < 10 ? v : { ...v, puntos: undefined }))
+      setViajes(livianos)
+      localStorage.setItem('viajes', JSON.stringify(livianos))
+    }
     setInicio(null)
+    if (viaje.puntos.length > 1 && totalKm(puntos) > 0.2) setGuardarRuta({ puntos: viaje.puntos })
+  }
+
+  // Guardar un viaje grabado como la ruta de un favorito
+  function asignarRuta(i) {
+    const lista = favoritos.map((f, j) => (j === i ? { ...f, rutaFija: guardarRuta.puntos } : f))
+    guardarFavoritos(lista)
+    setGuardarRuta(null)
+    decir(`Listo. Navegar a ${lista[i].nombre} va a usar este camino.`)
+  }
+
+  function nuevoConRuta() {
+    const nombre = window.prompt('¿Cómo se llama el lugar donde llegaste? (ej: INACAP)')
+    if (!nombre) return
+    const fin = guardarRuta.puntos[guardarRuta.puntos.length - 1]
+    guardarFavoritos([...favoritos, { nombre, lat: fin.lat, lng: fin.lng, rutaFija: guardarRuta.puntos }])
+    setGuardarRuta(null)
+    decir(`Listo. Guardé ${nombre} con este camino.`)
+  }
+
+  function quitarRutaFija(i) {
+    if (!window.confirm(`¿Quitar la ruta guardada de ${favoritos[i].nombre}? Navegar volverá a calcular el camino.`)) return
+    guardarFavoritos(favoritos.map((f, j) => (j === i ? { ...f, rutaFija: undefined } : f)))
   }
 
   function guardarFavoritos(lista) {
@@ -706,6 +749,25 @@ function App() {
           </div>
         )}
       </div>
+      {!inicio && guardarRuta && (() => {
+        const fin = guardarRuta.puntos[guardarRuta.puntos.length - 1]
+        const orden = favoritos.map((f, i) => ({ f, i, d: metros(fin, f) })).sort((a, b) => a.d - b.d)
+        return (
+          <div id="guardar-ruta" style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.2)' }}>
+            <div style={{ fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>🛣️ ¿Guardar este camino como tu ruta?</div>
+            <div style={{ fontSize: 14, color: '#555', marginBottom: 10 }}>Después, Navegar a ese lugar te lleva por aquí.</div>
+            {orden.map(({ f, i, d }) => (
+              <button key={i} onClick={() => asignarRuta(i)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', textAlign: 'left', fontSize: 16, padding: 10, marginBottom: 8, borderRadius: 8, border: '1px solid #ccc', background: d < 300 ? '#e8f0fe' : '#fff' }}>
+                ⭐ Ruta a {f.nombre}{d < 300 ? ' (llegaste aquí)' : ''}
+              </button>
+            ))}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button onClick={nuevoConRuta} style={{ flex: 2, minWidth: 0, fontSize: 15, padding: 10, borderRadius: 8, border: 'none', background: '#1a73e8', color: '#fff' }}>➕ Lugar nuevo aquí</button>
+              <button onClick={() => setGuardarRuta(null)} style={{ flex: 1, minWidth: 0, fontSize: 15, padding: 10, borderRadius: 8, border: 'none', background: '#eee' }}>No</button>
+            </div>
+          </div>
+        )
+      })()}
       {!inicio && (
         <>
           <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', width: '100%', boxSizing: 'border-box' }}>
@@ -765,7 +827,15 @@ function App() {
           <button onClick={guardarLugar} style={{ fontSize: 18, padding: 10, marginBottom: 12 }}>⭐ Guardar este lugar</button>
           {favoritos.map((f, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
-              <span style={{ fontWeight: 'bold', fontSize: 16 }}>⭐ {f.nombre}</span>
+              <span style={{ fontWeight: 'bold', fontSize: 16 }}>
+                ⭐ {f.nombre}
+                {f.rutaFija && (
+                  <div style={{ fontWeight: 'normal', fontSize: 12, color: '#34a853' }}>
+                    🛣️ Con tu ruta{' '}
+                    <button onClick={() => quitarRutaFija(i)} style={{ fontSize: 11, padding: '2px 6px', border: '1px solid #ccc', borderRadius: 6, background: '#fff' }}>Quitar</button>
+                  </div>
+                )}
+              </span>
               <span>
                 <button onClick={() => navegar(f)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
                 <button onClick={() => irA(f)} style={{ fontSize: 13, padding: '8px 10px', marginRight: 8, border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}>Maps</button>
@@ -793,6 +863,11 @@ function App() {
                 <button onClick={() => borrarViaje(i)} style={{ fontSize: 14, padding: '4px 8px', border: 'none', borderRadius: 8 }}>🗑️</button>
               </span>
             </div>
+            {v.puntos?.length > 1 && (
+              <button onClick={() => { setGuardarRuta({ puntos: v.puntos }) }} style={{ fontSize: 13, padding: '4px 10px', marginBottom: 6, border: '1px solid #34a853', color: '#1e7e34', borderRadius: 8, background: '#fff' }}>
+                🛣️ Usar como ruta
+              </button>
+            )}
             <div style={{ color: '#555', fontSize: 14, marginBottom: 6 }}>📅 {fecha} · 🕒 {hhmm(horaIni)} a {hhmm(horaFin)}</div>
             {v.calles && (() => {
               const lista = v.calles.split(' → ')

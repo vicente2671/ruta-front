@@ -79,63 +79,151 @@ function textoPaso(s) {
 }
 
 // Pide la ruta en auto desde "desde" hasta "hasta" ({lat, lng})
-// Cuántas veces la ruta pasa por autopista
-function tramosAutopista(ruta) {
-  let n = 0
-  for (const s of ruta.legs[0].steps) {
-    for (const x of s.intersections || []) if (x.classes?.includes('motorway')) n++
-  }
-  return n
-}
-
-async function pedirOsrm(desde, hasta, extra) {
+async function pedirOsrm(puntos) {
+  const coords = puntos.map((q) => `${q.lng.toFixed(6)},${q.lat.toFixed(6)}`).join(';')
   const url =
-    `https://router.project-osrm.org/route/v1/driving/` +
-    `${desde.lng},${desde.lat};${hasta.lng},${hasta.lat}` +
-    `?overview=full&geometries=geojson&steps=true${extra}`
+    `https://router.project-osrm.org/route/v1/driving/${coords}` +
+    `?overview=full&geometries=geojson&steps=true`
   const r = await fetch(url)
   const d = await r.json().catch(() => null)
   if (!d || d.code !== 'Ok' || !d.routes?.length) return null
-  return d.routes
+  return d.routes[0]
 }
 
-// Por defecto evita autopistas (va por caleteras y calles)
-export async function calcularRuta(desde, hasta, { evitarAutopistas = true } = {}) {
-  let ruta = null
-  if (evitarAutopistas) {
-    const sin = await pedirOsrm(desde, hasta, '&exclude=motorway')
-    if (sin) ruta = sin[0]
-    else {
-      // Si el servidor no acepta "exclude", elegir la alternativa con menos autopista
-      const alt = await pedirOsrm(desde, hasta, '&alternatives=3')
-      if (alt) ruta = [...alt].sort((x, y) => tramosAutopista(x) - tramosAutopista(y))[0]
-    }
-  }
-  if (!ruta) {
-    const normal = await pedirOsrm(desde, hasta, '')
-    if (!normal) throw new Error('sin ruta')
-    ruta = normal[0]
-  }
+// Arma la ruta desde la respuesta de OSRM (sirve con varios tramos)
+function desdeOsrm(ruta) {
   const linea = ruta.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }))
   const pasos = []
-  for (const s of ruta.legs[0].steps) {
-    const m = s.maneuver
-    // "new name" y "continue" derecho no son giros: no se anuncian
-    if (m.type === 'new name') continue
-    if (m.type === 'continue' && (!m.modifier || m.modifier === 'straight')) continue
-    pasos.push({
-      lat: m.location[1],
-      lng: m.location[0],
-      tipo: m.type,
-      texto: textoPaso(s),
-    })
+  const n = ruta.legs.length
+  ruta.legs.forEach((leg, i) => {
+    for (const s of leg.steps) {
+      const m = s.maneuver
+      // Los puntos intermedios no se anuncian como llegada/salida
+      if (m.type === 'depart' && i > 0) continue
+      if (m.type === 'arrive' && i < n - 1) continue
+      // "new name" y "continue" derecho no son giros
+      if (m.type === 'new name') continue
+      if (m.type === 'continue' && (!m.modifier || m.modifier === 'straight')) continue
+      pasos.push({ lat: m.location[1], lng: m.location[0], tipo: m.type, texto: textoPaso(s) })
+    }
+  })
+  return { linea, pasos, km: ruta.distance / 1000, minutos: Math.max(1, Math.round(ruta.duration / 60)) }
+}
+
+// Línea codificada de Valhalla (precisión 6)
+function decodificar(str) {
+  const out = []
+  let i = 0, lat = 0, lng = 0
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b, shift = 0, res = 0
+      do {
+        b = str.charCodeAt(i++) - 63
+        res |= (b & 0x1f) << shift
+        shift += 5
+      } while (b >= 0x20)
+      const d = res & 1 ? ~(res >> 1) : res >> 1
+      if (k === 0) lat += d
+      else lng += d
+    }
+    out.push({ lat: lat / 1e6, lng: lng / 1e6 })
+  }
+  return out
+}
+
+// Ruta sin autopistas con el servidor público de Valhalla (OpenStreetMap, sin clave)
+async function rutaValhalla(desde, hasta) {
+  const cuerpo = {
+    locations: [
+      { lat: desde.lat, lon: desde.lng },
+      { lat: hasta.lat, lon: hasta.lng },
+    ],
+    costing: 'auto',
+    costing_options: { auto: { use_highways: 0, use_tolls: 0 } },
+    language: 'es-ES',
+    units: 'kilometers',
+  }
+  const r = await fetch('https://valhalla1.openstreetmap.de/route', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(cuerpo),
+  })
+  if (!r.ok) return null
+  const d = await r.json()
+  const leg = d?.trip?.legs?.[0]
+  if (!leg) return null
+  const linea = decodificar(leg.shape)
+  const pasos = []
+  for (const m of leg.maneuvers) {
+    // 8 = seguir, 22 = mantener derecho: no son giros
+    if (m.type === 8 || m.type === 22) continue
+    const q = linea[m.begin_shape_index] || linea[0]
+    const tipo = m.type >= 1 && m.type <= 3 ? 'depart' : m.type >= 4 && m.type <= 6 ? 'arrive' : 'turn'
+    const texto = (m.instruction || '').replace(/\.$/, '')
+    pasos.push({ lat: q.lat, lng: q.lng, tipo, texto })
   }
   return {
     linea,
     pasos,
-    km: ruta.distance / 1000,
-    minutos: Math.max(1, Math.round(ruta.duration / 60)),
+    km: d.trip.summary.length,
+    minutos: Math.max(1, Math.round(d.trip.summary.time / 60)),
   }
+}
+
+// Ruta normal: sin autopistas (Valhalla); si falla, la de OSRM
+export async function calcularRuta(desde, hasta, { evitarAutopistas = true } = {}) {
+  if (evitarAutopistas) {
+    try {
+      const v = await rutaValhalla(desde, hasta)
+      if (v && v.linea.length > 1) return v
+    } catch {
+      // seguir con OSRM
+    }
+  }
+  const o = await pedirOsrm([desde, hasta])
+  if (!o) throw new Error('sin ruta')
+  return desdeOsrm(o)
+}
+
+// Ruta que sigue un viaje grabado: puntos intermedios del trazo cada ~400 m
+export async function calcularRutaPor(desde, traza, hasta) {
+  let cerca = 0
+  let min = Infinity
+  traza.forEach((q, i) => {
+    const d = metros(desde, q)
+    if (d < min) {
+      min = d
+      cerca = i
+    }
+  })
+  const resto = traza.slice(cerca)
+  const paradas = []
+  let acum = 0
+  for (let i = 1; i < resto.length; i++) {
+    acum += metros(resto[i - 1], resto[i])
+    if (acum >= 400) {
+      paradas.push(resto[i])
+      acum = 0
+    }
+  }
+  // No más de 30 puntos intermedios
+  const paso = Math.ceil(paradas.length / 30) || 1
+  const elegidas = paradas.filter((_, i) => i % paso === 0)
+  // Sin el último si queda pegado al destino
+  while (elegidas.length && metros(elegidas[elegidas.length - 1], hasta) < 150) elegidas.pop()
+  const o = await pedirOsrm([desde, ...elegidas, hasta])
+  if (!o) return calcularRuta(desde, hasta)
+  return desdeOsrm(o)
+}
+
+// Reduce un trazo a un punto cada ~25 m (para guardarlo)
+export function simplificar(puntos, cada = 25) {
+  if (!puntos.length) return []
+  const out = [puntos[0]]
+  for (const q of puntos) if (metros(out[out.length - 1], q) >= cada) out.push(q)
+  const ult = puntos[puntos.length - 1]
+  if (out[out.length - 1] !== ult) out.push(ult)
+  return out.map((q) => ({ lat: +q.lat.toFixed(6), lng: +q.lng.toFixed(6) }))
 }
 
 // Busca una dirección en Chile (Nominatim, el mismo servicio que ya usa la app)
