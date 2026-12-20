@@ -1,0 +1,159 @@
+// Navegación por voz: ruta con el servidor público de OSRM (sin cuenta ni clave)
+// e indicaciones en español con la voz del navegador.
+
+const RAD = Math.PI / 180
+
+// Distancia en metros entre dos puntos {lat, lng}
+export function metros(a, b) {
+  const R = 6371000
+  const dLat = (b.lat - a.lat) * RAD
+  const dLng = (b.lng - a.lng) * RAD
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(h))
+}
+
+// Distancia en metros desde p hasta la línea de la ruta (lista de {lat, lng})
+export function distanciaARuta(p, linea) {
+  if (!linea || linea.length === 0) return Infinity
+  const k = Math.cos(p.lat * RAD) * 111320
+  const xy = (q) => ({ x: (q.lng - p.lng) * k, y: (q.lat - p.lat) * 110540 })
+  let min = Infinity
+  for (let i = 1; i < linea.length; i++) {
+    const a = xy(linea[i - 1])
+    const b = xy(linea[i])
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const largo = dx * dx + dy * dy
+    let t = largo ? -(a.x * dx + a.y * dy) / largo : 0
+    t = Math.max(0, Math.min(1, t))
+    const d = Math.hypot(a.x + t * dx, a.y + t * dy)
+    if (d < min) min = d
+  }
+  return min
+}
+
+const GIROS = {
+  right: 'dobla a la derecha',
+  left: 'dobla a la izquierda',
+  'slight right': 'mantente a la derecha',
+  'slight left': 'mantente a la izquierda',
+  'sharp right': 'dobla fuerte a la derecha',
+  'sharp left': 'dobla fuerte a la izquierda',
+  straight: 'sigue derecho',
+  uturn: 'da la vuelta en U',
+}
+
+const ORDINAL = ['', 'primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta', 'séptima', 'octava']
+
+function textoPaso(s) {
+  const m = s.maneuver
+  const calle = s.name ? s.name : ''
+  const giro = GIROS[m.modifier] || 'sigue'
+  switch (m.type) {
+    case 'depart':
+      return calle ? `Sal por ${calle}` : 'Comienza el recorrido'
+    case 'arrive':
+      return 'Llegas a tu destino'
+    case 'roundabout':
+    case 'rotary': {
+      const salida = m.exit ? ORDINAL[m.exit] || `número ${m.exit}` : ''
+      return `En la rotonda, toma la ${salida} salida`.replace('la  salida', 'la salida') +
+        (calle ? ` hacia ${calle}` : '')
+    }
+    case 'merge':
+      return `Incorpórate${calle ? ` a ${calle}` : ''}`
+    case 'on ramp':
+      return `Toma la entrada${calle ? ` a ${calle}` : ''}`
+    case 'off ramp':
+      return `Toma la salida${calle ? ` hacia ${calle}` : ''}`
+    case 'fork':
+      return `En la bifurcación, ${giro}${calle ? ` hacia ${calle}` : ''}`
+    case 'continue':
+      return `${giro === 'sigue derecho' ? 'Sigue derecho' : giro[0].toUpperCase() + giro.slice(1)}${calle ? ` por ${calle}` : ''}`
+    default:
+      // turn, end of road, new name, etc.
+      return `${giro[0].toUpperCase() + giro.slice(1)}${calle ? ` en ${calle}` : ''}`
+  }
+}
+
+// Pide la ruta en auto desde "desde" hasta "hasta" ({lat, lng})
+export async function calcularRuta(desde, hasta) {
+  const url =
+    `https://router.project-osrm.org/route/v1/driving/` +
+    `${desde.lng},${desde.lat};${hasta.lng},${hasta.lat}` +
+    `?overview=full&geometries=geojson&steps=true`
+  const r = await fetch(url)
+  if (!r.ok) throw new Error('sin ruta')
+  const d = await r.json()
+  if (d.code !== 'Ok' || !d.routes?.length) throw new Error('sin ruta')
+  const ruta = d.routes[0]
+  const linea = ruta.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }))
+  const pasos = []
+  for (const s of ruta.legs[0].steps) {
+    const m = s.maneuver
+    // "new name" y "continue" derecho no son giros: no se anuncian
+    if (m.type === 'new name') continue
+    if (m.type === 'continue' && (!m.modifier || m.modifier === 'straight')) continue
+    pasos.push({
+      lat: m.location[1],
+      lng: m.location[0],
+      tipo: m.type,
+      texto: textoPaso(s),
+    })
+  }
+  return {
+    linea,
+    pasos,
+    km: ruta.distance / 1000,
+    minutos: Math.max(1, Math.round(ruta.duration / 60)),
+  }
+}
+
+// Busca una dirección en Chile (Nominatim, el mismo servicio que ya usa la app)
+export async function buscarDireccion(texto) {
+  const r = await fetch(
+    `https://nominatim.openstreetmap.org/search?format=json&countrycodes=cl&limit=5&q=${encodeURIComponent(texto)}`
+  )
+  const d = await r.json()
+  return d.map((x) => ({
+    nombre: x.display_name.split(',').slice(0, 3).join(','),
+    lat: parseFloat(x.lat),
+    lng: parseFloat(x.lon),
+  }))
+}
+
+// Texto de distancia para decir en voz alta
+export function enMetros(m) {
+  if (m >= 1000) {
+    const km = Math.round(m / 100) / 10
+    return `${String(km).replace('.', ',')} kilómetros`
+  }
+  return `${Math.max(50, Math.round(m / 50) * 50)} metros`
+}
+
+let voz = null
+function elegirVoz() {
+  const voces = window.speechSynthesis?.getVoices() || []
+  const pref = ['es-CL', 'es-419', 'es-US', 'es-MX', 'es-AR', 'es-ES']
+  for (const l of pref) {
+    const v = voces.find((x) => x.lang?.replace('_', '-') === l)
+    if (v) return v
+  }
+  return voces.find((x) => x.lang?.toLowerCase().startsWith('es')) || null
+}
+if (typeof window !== 'undefined' && window.speechSynthesis) {
+  window.speechSynthesis.onvoiceschanged = () => (voz = elegirVoz())
+}
+
+export function hablar(texto, silencio) {
+  if (silencio || !window.speechSynthesis) return
+  const u = new SpeechSynthesisUtterance(texto)
+  if (!voz) voz = elegirVoz()
+  if (voz) u.voice = voz
+  u.lang = voz?.lang || 'es-CL'
+  u.rate = 1
+  window.speechSynthesis.cancel()
+  window.speechSynthesis.speak(u)
+}

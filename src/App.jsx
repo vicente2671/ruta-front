@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
-import { MapContainer, TileLayer, Polyline, CircleMarker, useMap } from 'react-leaflet'
+import { MapContainer, TileLayer, Polyline, CircleMarker, useMap, useMapEvents } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
+import { metros, distanciaARuta, calcularRuta, buscarDireccion, enMetros, hablar } from './nav'
 
 function distanciaKm(a, b) {
   const R = 6371
@@ -54,6 +55,19 @@ function CentrarAqui({ aqui, centrado }) {
   return null
 }
 
+function TocarMapa({ activo, alTocar }) {
+  useMapEvents({
+    click(e) {
+      if (activo) alTocar({ lat: e.latlng.lat, lng: e.latlng.lng })
+    },
+  })
+  return null
+}
+
+function minus(t) {
+  return t ? t[0].toLowerCase() + t.slice(1) : ''
+}
+
 function hhmm(texto) {
   return (texto || '').split(':').slice(0, 2).join(':')
 }
@@ -77,6 +91,18 @@ function App() {
   const [aqui, setAqui] = useState(null)
   const centrado = useRef(false)
 
+  // Navegación por voz
+  const [destino, setDestino] = useState(null)
+  const [ruta, setRuta] = useState(null)
+  const [indicacion, setIndicacion] = useState(null)
+  const [silencio, setSilencio] = useState(() => localStorage.getItem('silencio') === '1')
+  const [eligiendo, setEligiendo] = useState(false)
+  const [busqueda, setBusqueda] = useState('')
+  const [resultados, setResultados] = useState([])
+  const [buscando, setBuscando] = useState(false)
+  const nav = useRef({ ruta: null, destino: null, idx: 0, dicho: new Set(), fuera: 0, ultimoRecalculo: 0, calculando: false, llego: false, minDist: Infinity })
+  const silencioRef = useRef(silencio)
+
   // Sin viaje: mostrar dónde estoy apenas se abre la app (y al terminar un viaje)
   useEffect(() => {
     if (inicio || !navigator.geolocation) return
@@ -99,6 +125,7 @@ function App() {
       async (pos) => {
         const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
         setPuntos((prev) => [...prev, p])
+        guiar(p)
         const ahora = Date.now()
         if (ahora - ultimaConsulta.current > 15000) {
           ultimaConsulta.current = ahora
@@ -111,7 +138,173 @@ function App() {
     )
   }
 
+  function decir(texto) {
+    hablar(texto, silencioRef.current)
+  }
+
+  function primerPaso(r) {
+    return r.pasos[0]?.tipo === 'depart' ? 1 : 0
+  }
+
+  function ponerRuta(r) {
+    const n = nav.current
+    n.ruta = r
+    n.idx = primerPaso(r)
+    n.dicho = new Set()
+    n.fuera = 0
+    n.minDist = Infinity
+    setRuta(r)
+    const paso = r.pasos[n.idx]
+    setIndicacion(paso ? { texto: paso.texto, m: null } : null)
+  }
+
+  function guiar(p) {
+    const n = nav.current
+    if (!n.ruta || n.llego) return
+    const pasos = n.ruta.pasos
+    const paso = pasos[n.idx]
+    const dm = paso ? metros(p, paso) : Infinity
+
+    // Llegada
+    if (metros(p, n.destino) < 40 || (paso?.tipo === 'arrive' && dm < 40)) {
+      n.llego = true
+      decir('Llegaste a tu destino')
+      setIndicacion({ texto: 'Llegaste a tu destino', m: null })
+      return
+    }
+
+    // Fuera de la ruta: recalcular
+    if (distanciaARuta(p, n.ruta.linea) > 60) n.fuera++
+    else n.fuera = 0
+    if (n.fuera >= 3 && !n.calculando && Date.now() - n.ultimoRecalculo > 20000) {
+      recalcular(p)
+      return
+    }
+
+    if (!paso) return
+    setIndicacion({ texto: paso.texto, m: dm })
+
+    if (dm < 40) {
+      if (!n.dicho.has(n.idx + 'ya')) decir(paso.texto)
+      siguiente(n)
+    } else if (dm < 250 && dm > 70 && !n.dicho.has(n.idx + 'pre')) {
+      n.dicho.add(n.idx + 'pre')
+      decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
+    } else if (dm < 1200 && dm > 600 && !n.dicho.has(n.idx + 'lejos')) {
+      n.dicho.add(n.idx + 'lejos')
+      decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
+    } else if (n.minDist < 90 && dm > n.minDist + 30) {
+      // Ya pasó el giro sin que el GPS lo marcara: seguir con el próximo
+      siguiente(n)
+      return
+    }
+    n.minDist = Math.min(n.minDist, dm)
+  }
+
+  function siguiente(n) {
+    n.idx++
+    n.minDist = Infinity
+    const prox = n.ruta.pasos[n.idx]
+    setIndicacion(prox ? { texto: prox.texto, m: null } : null)
+  }
+
+  async function recalcular(p) {
+    const n = nav.current
+    n.calculando = true
+    decir('Recalculando')
+    setIndicacion({ texto: 'Recalculando ruta...', m: null })
+    try {
+      ponerRuta(await calcularRuta(p, n.destino))
+    } catch {
+      setIndicacion({ texto: 'No pude recalcular, sigo intentando', m: null })
+    } finally {
+      n.calculando = false
+      n.ultimoRecalculo = Date.now()
+      n.fuera = 0
+    }
+  }
+
+  function posicionActual() {
+    return new Promise((ok, mal) => {
+      if (aqui) return ok(aqui)
+      navigator.geolocation.getCurrentPosition(
+        (pos) => ok({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        mal,
+        { enableHighAccuracy: true, timeout: 15000 }
+      )
+    })
+  }
+
+  async function navegar(dest) {
+    // Este toque también activa la voz en el celular
+    decir('Calculando ruta')
+    setError('')
+    setEligiendo(false)
+    setResultados([])
+    if (!inicio) iniciar() // pantalla completa y grabación en el mismo toque
+    let desde
+    try {
+      desde = await posicionActual()
+    } catch {
+      setError('No pude obtener tu ubicación')
+      return
+    }
+    const n = nav.current
+    n.destino = dest
+    n.llego = false
+    n.calculando = true
+    setDestino(dest)
+    setIndicacion({ texto: 'Calculando ruta...', m: null })
+    try {
+      const r = await calcularRuta(desde, dest)
+      ponerRuta(r)
+      const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
+      const paso = r.pasos[nav.current.idx]
+      decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso ? ` Luego, ${minus(paso.texto)}.` : ''))
+    } catch {
+      setIndicacion({ texto: 'No pude calcular la ruta', m: null })
+      decir('No pude calcular la ruta')
+    } finally {
+      n.calculando = false
+      n.ultimoRecalculo = Date.now()
+    }
+  }
+
+  function quitarRuta() {
+    nav.current.ruta = null
+    nav.current.destino = null
+    window.speechSynthesis?.cancel()
+    setRuta(null)
+    setDestino(null)
+    setIndicacion(null)
+  }
+
+  function cambiarSilencio() {
+    const v = !silencio
+    setSilencio(v)
+    silencioRef.current = v
+    localStorage.setItem('silencio', v ? '1' : '0')
+    if (v) window.speechSynthesis?.cancel()
+    else hablar('Voz activada')
+  }
+
+  async function buscar() {
+    if (!busqueda.trim()) return
+    setBuscando(true)
+    try {
+      const r = await buscarDireccion(busqueda)
+      setResultados(r)
+      if (!r.length) setError('No encontré esa dirección')
+      else setError('')
+    } catch {
+      setError('No pude buscar la dirección')
+    } finally {
+      setBuscando(false)
+    }
+  }
+
   function terminar() {
+    quitarRuta()
     navigator.geolocation.clearWatch(watchId.current)
     wakeLock.current?.release(); wakeLock.current = null
     if (document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {})
@@ -208,6 +401,9 @@ function App() {
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             attribution="© OpenStreetMap"
           />
+          {ruta && <Polyline positions={ruta.linea.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#34a853', weight: 7, opacity: 0.75 }} />}
+          {destino && <CircleMarker center={[destino.lat, destino.lng]} radius={10} pathOptions={{ color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }} />}
+          <TocarMapa activo={eligiendo && !inicio} alTocar={(p) => { setDestino({ ...p, nombre: 'el punto del mapa' }); setEligiendo(false) }} />
           {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
           {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
           {favoritos.map((f, i) => (
@@ -223,6 +419,18 @@ function App() {
           {!inicio && <CentrarAqui aqui={aqui} centrado={centrado} />}
           <Seguir punto={ultimo} full={!!inicio} />
         </MapContainer>
+        {inicio && destino && (
+          <div style={{ position: 'absolute', top: 12, left: 12, right: 12, zIndex: 1100, display: 'flex', gap: 8, alignItems: 'stretch' }}>
+            <div style={{ flex: 1, background: 'rgba(26,115,232,0.92)', color: '#fff', borderRadius: 12, padding: '10px 14px', boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>
+              {indicacion?.m != null && <div style={{ fontSize: 26, fontWeight: 'bold' }}>{indicacion.m >= 1000 ? `${(indicacion.m / 1000).toFixed(1)} km` : `${Math.round(indicacion.m / 10) * 10} m`}</div>}
+              <div style={{ fontSize: 18 }}>{indicacion?.texto || 'Sigue la ruta verde'}</div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <button onClick={cambiarSilencio} style={{ fontSize: 24, padding: '6px 10px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.9)' }}>{silencio ? '🔇' : '🔊'}</button>
+              <button onClick={quitarRuta} style={{ fontSize: 13, padding: '6px 8px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.9)' }}>Quitar ruta</button>
+            </div>
+          </div>
+        )}
         {inicio && (
           <div style={{ position: 'absolute', right: 12, bottom: 12, width: 'min(260px, calc(100% - 24px))', zIndex: 1100, background: 'rgba(255,255,255,0.6)', backdropFilter: 'blur(4px)', borderRadius: 12, padding: 8, boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -245,13 +453,44 @@ function App() {
       {error && <p>{error}</p>}
       {!inicio && (
         <>
+          <h2>Ir a un destino (con voz)</h2>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            <input
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && buscar()}
+              placeholder="Calle y número, comuna"
+              style={{ flex: 1, fontSize: 16, padding: 10, borderRadius: 8, border: '1px solid #ccc' }}
+            />
+            <button onClick={buscar} style={{ fontSize: 16, padding: '8px 14px', borderRadius: 8 }}>{buscando ? '...' : 'Buscar'}</button>
+          </div>
+          <button onClick={() => setEligiendo(!eligiendo)} style={{ fontSize: 16, padding: 10, marginBottom: 12, borderRadius: 8, background: eligiendo ? '#fbbc04' : undefined }}>
+            {eligiendo ? 'Toca el mapa para elegir el destino' : '📍 Elegir en el mapa'}
+          </button>
+          {resultados.map((r, i) => (
+            <div key={'r' + i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+              <span style={{ fontSize: 14 }}>{r.nombre}</span>
+              <button onClick={() => navegar(r)} style={{ fontSize: 16, padding: '8px 14px', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
+            </div>
+          ))}
+          {destino && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+              <span style={{ fontSize: 15 }}>🔴 Destino: {destino.nombre}</span>
+              <span>
+                <button onClick={() => navegar(destino)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
+                <button onClick={quitarRuta} style={{ fontSize: 16, padding: '8px 10px', border: 'none', borderRadius: 8 }}>✖</button>
+              </span>
+            </div>
+          )}
+          <button onClick={cambiarSilencio} style={{ fontSize: 14, padding: '6px 10px', marginBottom: 8, borderRadius: 8 }}>{silencio ? '🔇 Voz apagada (tocar para activar)' : '🔊 Voz activada'}</button>
           <h2>Lugares favoritos</h2>
           <button onClick={guardarLugar} style={{ fontSize: 18, padding: 10, marginBottom: 12 }}>⭐ Guardar este lugar</button>
           {favoritos.map((f, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
               <span style={{ fontWeight: 'bold', fontSize: 16 }}>⭐ {f.nombre}</span>
               <span>
-                <button onClick={() => irA(f)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>Ir</button>
+                <button onClick={() => navegar(f)} style={{ fontSize: 16, padding: '8px 14px', marginRight: 8, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
+                <button onClick={() => irA(f)} style={{ fontSize: 13, padding: '8px 10px', marginRight: 8, border: '1px solid #ccc', borderRadius: 8, background: '#f5f5f5' }}>Maps</button>
                 <button onClick={() => borrarLugar(i)} style={{ fontSize: 16, padding: '8px 10px', border: 'none', borderRadius: 8 }}>🗑️</button>
               </span>
             </div>
