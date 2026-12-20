@@ -496,6 +496,15 @@ function App() {
     localStorage.setItem('favoritos', JSON.stringify(lista))
   }
 
+  // Borra resultados, pines, destino elegido y la ruta (fuera del viaje)
+  function limpiar() {
+    setResultados([])
+    setBusqueda('')
+    setEligiendo(false)
+    setVolar(null)
+    quitarRuta()
+  }
+
   function elegirResultado(r) {
     setDestino(r)
     setVolar({ puntos: [r] })
@@ -645,7 +654,10 @@ function App() {
         )}
         {!inicio && !destino && !eligiendo && resultados.length > 1 && (
           <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: '#fff', borderRadius: 12, padding: 10, boxShadow: '0 4px 14px rgba(0,0,0,0.3)', fontSize: 15 }}>
-            Encontré {resultados.length} lugares. Toca el pin que corresponde.
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span>Encontré {resultados.length} lugares. Toca el pin que corresponde.</span>
+              <button onClick={limpiar} style={{ flexShrink: 0, fontSize: 14, padding: '8px 10px', border: 'none', borderRadius: 8, background: '#eee' }}>✖ Limpiar</button>
+            </div>
           </div>
         )}
         {!inicio && destino && !eligiendo && (
@@ -654,7 +666,7 @@ function App() {
             <div style={{ display: 'flex', gap: 8 }}>
               <button onClick={() => navegar(destino)} style={{ flex: 2, minWidth: 0, fontSize: 16, padding: 10, background: '#1a73e8', color: '#fff', border: 'none', borderRadius: 8 }}>🔊 Navegar</button>
               <button onClick={guardarDestino} style={{ flex: 2, minWidth: 0, fontSize: 15, padding: 10, border: '1px solid #ccc', borderRadius: 8, background: '#fff' }}>⭐ Guardar</button>
-              <button onClick={quitarRuta} style={{ flexShrink: 0, fontSize: 16, padding: '10px 12px', border: 'none', borderRadius: 8, background: '#eee' }}>✖</button>
+              <button onClick={limpiar} style={{ flexShrink: 0, fontSize: 16, padding: '10px 12px', border: 'none', borderRadius: 8, background: '#eee' }}>✖</button>
             </div>
           </div>
         )}
@@ -732,6 +744,12 @@ function App() {
           {escuchando && <p style={{ margin: '0 0 8px', fontWeight: 'bold' }}>🎤 Te escucho... di la dirección o "Trabajo"</p>}
           {!Reconocer && <p style={{ margin: '0 0 8px', fontSize: 13, color: '#555' }}>Este navegador no permite dictar con el micrófono. Prueba con Chrome.</p>}
           <div style={{ marginBottom: 4 }} />
+          {resultados.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <b>Resultados</b>
+              <button onClick={limpiar} style={{ fontSize: 14, padding: '6px 10px', border: '1px solid #ccc', borderRadius: 8, background: '#fff' }}>✖ Limpiar</button>
+            </div>
+          )}
           {resultados.map((r, i) => (
             <div key={'r' + i} onClick={() => elegirResultado(r)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', cursor: 'pointer' }}>
               <span style={{ fontSize: 14 }}>
