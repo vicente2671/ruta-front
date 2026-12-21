@@ -265,7 +265,7 @@ function App() {
     const dm = paso ? metros(p, paso) : Infinity
 
     // Llegada
-    if (metros(p, n.destino) < 40 || (paso?.tipo === 'arrive' && dm < 40)) {
+    if (metros(p, n.destino) < 40 || (paso?.tipo === 'arrive' && dm < 50)) {
       n.llego = true
       decir('Llegaste a tu destino')
       setIndicacion({ texto: 'Llegaste a tu destino', m: null })
@@ -286,14 +286,12 @@ function App() {
     if (!paso) return
     setIndicacion({ texto: paso.texto, m: dm })
 
-    if (dm < 40) {
-      if (!n.dicho.has(n.idx + 'ya')) decir(paso.texto)
+    // Solo dos avisos por giro: a unos 200 m y justo antes de doblar
+    if (dm < 50) {
+      decir(`Ahora, ${minus(paso.texto)}`)
       siguiente(n)
-    } else if (dm < 250 && dm > 70 && !n.dicho.has(n.idx + 'pre')) {
+    } else if (dm <= 220 && dm > 90 && !n.dicho.has(n.idx + 'pre')) {
       n.dicho.add(n.idx + 'pre')
-      decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
-    } else if (dm < 1200 && dm > 600 && !n.dicho.has(n.idx + 'lejos')) {
-      n.dicho.add(n.idx + 'lejos')
       decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
     } else if (n.minDist < 90 && dm > n.minDist + 30) {
       // Ya pasó el giro sin que el GPS lo marcara: seguir con el próximo
@@ -369,7 +367,9 @@ function App() {
       verRutaCompleta()
       const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
       const paso = r.pasos[nav.current.idx]
-      decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso ? ` Luego, ${minus(paso.texto)}.` : ''))
+      const hastaPaso = paso ? metros(desde, paso) : 0
+      if (paso && hastaPaso <= 220) nav.current.dicho.add(nav.current.idx + 'pre')
+      decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso && hastaPaso <= 220 ? ` En ${enMetros(hastaPaso)}, ${minus(paso.texto)}.` : ''))
     } catch {
       setIndicacion({ texto: 'No pude calcular la ruta', m: null })
       decir('No pude calcular la ruta')
