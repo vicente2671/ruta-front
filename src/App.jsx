@@ -389,7 +389,7 @@ function App() {
     try {
       const r = await rutaHacia(desde, dest)
       ponerRuta(r)
-      verRutaCompleta()
+      verRutaCompleta(5000) // muestra la ruta 5 s y vuelve a seguirlo de cerca
       const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
       const paso = r.pasos[nav.current.idx]
       const hastaPaso = paso ? metros(desde, paso) : 0

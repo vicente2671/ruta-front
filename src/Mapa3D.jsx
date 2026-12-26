@@ -251,7 +251,7 @@ export default function Mapa3D(props) {
     const b = new maplibregl.LngLatBounds()
     r.linea.forEach((q) => b.extend([q.lng, q.lat]))
     if (u) b.extend([u.lng, u.lat])
-    mapa.current.fitBounds(b, { padding: { top: 150, bottom: 120, left: 24, right: 24 }, bearing: 0, pitch: 0, duration: 900 })
+    mapa.current.fitBounds(b, { padding: { top: 150, bottom: 120, left: 24, right: 24 }, bearing: 0, pitch: 45, duration: 900 })
   }, [encuadre])
 
   // Resultados de búsqueda
