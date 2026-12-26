@@ -6,7 +6,7 @@ import maplibregl from 'maplibre-gl'
 // El modelo mide ~2 unidades de largo, con el frente hacia +Z y Y hacia arriba
 const LARGO = 1.99
 const PISO = 0.436
-const PIXELES = 46 // largo del auto en pantalla, para que se vea al navegar
+const PIXELES = 30 // largo del auto en pantalla, para que se vea al navegar
 const DURACION = 900 // igual que el movimiento del mapa
 
 export function crearAuto(map, alCargar) {

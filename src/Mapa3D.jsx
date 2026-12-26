@@ -245,9 +245,11 @@ export default function Mapa3D(props) {
   }, [aqui, inicio, centradoRef])
 
   // Botón Ruta: ver toda la ruta desde arriba
+  // (solo cuando toca Ruta o calcula una ruta nueva, no al cambiar a 3D)
+  const encuadreAlAbrir = useRef(encuadre)
   useEffect(() => {
     const { ruta: r, ultimo: u } = ultimos.current
-    if (!encuadre || !r?.linea?.length) return
+    if (!encuadre || encuadre === encuadreAlAbrir.current || !r?.linea?.length) return
     const b = new maplibregl.LngLatBounds()
     r.linea.forEach((q) => b.extend([q.lng, q.lat]))
     if (u) b.extend([u.lng, u.lat])
