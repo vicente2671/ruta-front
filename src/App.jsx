@@ -1,8 +1,25 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, lazy, Suspense, Component } from 'react'
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { hay3D } from './hay3d'
 import { metros, distanciaARuta, calcularRuta, calcularRutaPor, simplificar, buscarDireccion, enMetros, hablar } from './nav'
+
+const Mapa3D = lazy(() => import('./Mapa3D'))
+
+// Si el mapa 3D falla, vuelve solo al mapa plano
+class SiFalla extends Component {
+  componentDidCatch() {
+    this.props.alFallar()
+  }
+  state = { fallo: false }
+  static getDerivedStateFromError() {
+    return { fallo: true }
+  }
+  render() {
+    return this.state.fallo ? null : this.props.children
+  }
+}
 
 function distanciaKm(a, b) {
   const R = 6371
@@ -35,7 +52,7 @@ async function nombreCalle(p) {
 
 function Seguir({ punto, full, siguiendo, setSiguiendo, encuadre, ruta, primero }) {
   const map = useMap()
-  const zoomSeguir = useRef(16)
+  const zoomSeguir = useRef(17)
   const parar = useRef(setSiguiendo)
   parar.current = setSiguiendo
 
@@ -61,7 +78,7 @@ function Seguir({ punto, full, siguiendo, setSiguiendo, encuadre, ruta, primero 
 
   // Al volver a seguir, zoom de manejo
   useEffect(() => {
-    if (siguiendo) zoomSeguir.current = 16
+    if (siguiendo) zoomSeguir.current = 17
   }, [siguiendo])
 
   // Encuadrar la ruta completa (dejando espacio para el letrero de arriba y el panel de abajo)
@@ -187,6 +204,14 @@ function App() {
   const [volar, setVolar] = useState(null)
   const [guardarRuta, setGuardarRuta] = useState(null)
   const [ultimoViaje, setUltimoViaje] = useState(null)
+  // Mapa en 3D (edificios en bloques) o el mapa plano de siempre
+  const [puede3D] = useState(hay3D)
+  const [tres, setTres] = useState(() => localStorage.getItem('mapa3d') !== '0')
+  function cambiarMapa() {
+    const v = !tres
+    setTres(v)
+    localStorage.setItem('mapa3d', v ? '1' : '0')
+  }
   useEffect(() => {
     if (!guardarRuta) return
     const t = setTimeout(() => document.getElementById('guardar-ruta')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400)
@@ -660,45 +685,75 @@ function App() {
     <div style={{ padding: '20px 16px 32px', fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif', color: '#1f2937', minHeight: '100vh', boxSizing: 'border-box', maxWidth: 560, margin: '0 auto' }}>
       {verMapa && (
       <div ref={mapaCaja} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#fff' }}>
-        <MapContainer center={aqui ? [aqui.lat, aqui.lng] : [-33.36, -70.73]} zoom={aqui ? 16 : 13} style={{ height: '100%', width: '100%' }}>
-          <TileLayer
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution="© OpenStreetMap"
-          />
-          {ruta && <Polyline positions={ruta.linea.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#34a853', weight: 7, opacity: 0.75 }} />}
-          {destino && <CircleMarker center={[destino.lat, destino.lng]} radius={10} pathOptions={{ color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }} />}
-          {!inicio && resultados.map((r, i) => (
-            <Marker
-              key={'m' + i + r.lat}
-              position={[r.lat, r.lng]}
-              icon={pinNumero(i + 1, destino && destino.lat === r.lat && destino.lng === r.lng)}
-              eventHandlers={{ click: () => elegirResultado(r) }}
+        {tres && puede3D ? (
+          <SiFalla alFallar={() => setTres(false)}>
+          <Suspense fallback={<div style={{ padding: 20 }}>Cargando mapa 3D...</div>}>
+            <Mapa3D
+              aqui={aqui}
+              ultimo={ultimo}
+              puntos={puntos}
+              ruta={ruta}
+              destino={destino}
+              favoritos={favoritos}
+              resultados={resultados}
+              inicio={!!inicio}
+              siguiendo={siguiendo && !!inicio}
+              setSiguiendo={(v) => { if (!v) clearTimeout(reanudar.current); setSiguiendo(v) }}
+              encuadre={encuadre}
+              volar={volar}
+              centradoRef={centrado}
+              eligiendo={eligiendo}
+              alTocar={elegirPunto}
+              elegirResultado={elegirResultado}
             />
-          ))}
-          <Volar pedido={volar} />
-          <TocarMapa activo={eligiendo && !inicio} permitido={!inicio} alTocar={elegirPunto} />
-          {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
-          {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
-          {favoritos.map((f, i) => (
-            <CircleMarker key={'f' + i} center={[f.lat, f.lng]} radius={7} pathOptions={{ color: '#f9a825', fillOpacity: 0.9 }} />
-          ))}
-          {!inicio && aqui && (
-            <CircleMarker
-              center={[aqui.lat, aqui.lng]}
-              radius={9}
-              pathOptions={{ color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }}
+          </Suspense>
+          </SiFalla>
+        ) : (
+          <MapContainer center={aqui ? [aqui.lat, aqui.lng] : [-33.36, -70.73]} zoom={aqui ? 16 : 13} style={{ height: '100%', width: '100%' }}>
+            <TileLayer
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution="© OpenStreetMap"
             />
-          )}
-          <Seguir
-            punto={ultimo}
-            full={!!inicio}
-            siguiendo={siguiendo && !!inicio}
-            setSiguiendo={(v) => { if (!v) clearTimeout(reanudar.current); setSiguiendo(v) }}
-            encuadre={encuadre}
-            ruta={ruta}
-            primero={ultimo}
-          />
-        </MapContainer>
+            {ruta && <Polyline positions={ruta.linea.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#34a853', weight: 7, opacity: 0.75 }} />}
+            {destino && <CircleMarker center={[destino.lat, destino.lng]} radius={10} pathOptions={{ color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }} />}
+            {!inicio && resultados.map((r, i) => (
+              <Marker
+                key={'m' + i + r.lat}
+                position={[r.lat, r.lng]}
+                icon={pinNumero(i + 1, destino && destino.lat === r.lat && destino.lng === r.lng)}
+                eventHandlers={{ click: () => elegirResultado(r) }}
+              />
+            ))}
+            <Volar pedido={volar} />
+            <TocarMapa activo={eligiendo && !inicio} permitido={!inicio} alTocar={elegirPunto} />
+            {puntos.length > 1 && <Polyline positions={puntos.map((p) => [p.lat, p.lng])} />}
+            {ultimo && <CircleMarker center={[ultimo.lat, ultimo.lng]} radius={8} />}
+            {favoritos.map((f, i) => (
+              <CircleMarker key={'f' + i} center={[f.lat, f.lng]} radius={7} pathOptions={{ color: '#f9a825', fillOpacity: 0.9 }} />
+            ))}
+            {!inicio && aqui && (
+              <CircleMarker
+                center={[aqui.lat, aqui.lng]}
+                radius={9}
+                pathOptions={{ color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }}
+              />
+            )}
+            <Seguir
+              punto={ultimo}
+              full={!!inicio}
+              siguiendo={siguiendo && !!inicio}
+              setSiguiendo={(v) => { if (!v) clearTimeout(reanudar.current); setSiguiendo(v) }}
+              encuadre={encuadre}
+              ruta={ruta}
+              primero={ultimo}
+            />
+          </MapContainer>
+        )}
+        {puede3D && (
+          <button onClick={cambiarMapa} style={{ position: 'absolute', right: 12, top: '42%', zIndex: 1100, fontSize: 13, fontWeight: 700, padding: '8px 10px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.95)', color: '#1f2937', boxShadow: '0 2px 8px rgba(0,0,0,0.3)' }}>
+            <div style={{ fontSize: 20 }}>{tres ? '🗺️' : '🏙️'}</div>{tres ? '2D' : '3D'}
+          </button>
+        )}
         {!inicio && !eligiendo && (
           <button onClick={limpiar} style={{ position: 'absolute', top: 12, left: 12, zIndex: 1100, ...boton, padding: '10px 14px', background: '#fff', boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>← Volver</button>
         )}
