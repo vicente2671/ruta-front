@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Prueba mapa 3D Quilicura</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  #mapa { position: fixed; inset: 0; }
+  #botones { position: fixed; left: 10px; right: 10px; bottom: 14px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; z-index: 2; }
+  #botones button { flex: 1 1 140px; max-width: 200px; min-height: 46px; border: none; border-radius: 14px; font-size: 15px; font-weight: 600; background: rgba(255,255,255,0.95); color: #1f2937; box-shadow: 0 4px 14px rgba(0,0,0,0.25); }
+  #botones button.azul { background: #1a73e8; color: #fff; }
+  #titulo { position: fixed; top: 10px; left: 10px; right: 10px; z-index: 2; background: rgba(26,115,232,0.92); color: #fff; border-radius: 12px; padding: 10px 14px; font-size: 15px; box-shadow: 0 4px 14px rgba(0,0,0,0.25); }
+  #titulo b { font-size: 17px; }
+</style>
+</head>
+<body>
+<div id="titulo"><b>Prueba 3D · Quilicura</b><br><span id="estado">Cargando mapa...</span></div>
+<div id="mapa"></div>
+<div id="botones">
+  <button id="auto" class="azul">🚗 Vista auto</button>
+  <button id="arriba">🗺️ Desde arriba</button>
+  <button id="yo">📍 Mi ubicación</button>
+  <button id="plaza">🏛️ Plaza</button>
+</div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+  const plaza = [-70.7290, -33.3600] // Plaza de Quilicura (aprox.)
+  const estado = document.getElementById('estado')
+
+  const map = new maplibregl.Map({
+    container: 'mapa',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: plaza,
+    zoom: 17,
+    pitch: 60,
+    bearing: -20,
+    maxPitch: 75,
+    attributionControl: { compact: true },
+  })
+
+  map.on('load', () => {
+    // Fuente vectorial del estilo (OpenStreetMap)
+    const fuente = Object.keys(map.getStyle().sources).find((k) => map.getStyle().sources[k].type === 'vector')
+    // Quitar los edificios planos o 3D del estilo y poner los nuestros con altura
+    for (const l of map.getStyle().layers) {
+      if (l['source-layer'] === 'building') map.removeLayer(l.id)
+    }
+    const primerTexto = map.getStyle().layers.find((l) => l.type === 'symbol')?.id
+    map.addLayer({
+      id: 'edificios-3d',
+      type: 'fill-extrusion',
+      source: fuente,
+      'source-layer': 'building',
+      minzoom: 13,
+      paint: {
+        'fill-extrusion-color': [
+          'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6],
+          0, '#e8dccb', 10, '#d9c7ae', 25, '#b9a58c', 60, '#8f7f6d',
+        ],
+        // Si OpenStreetMap no tiene la altura, se usa 6 m (una casa de dos pisos)
+        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
+        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+        'fill-extrusion-opacity': 0.9,
+      },
+    }, primerTexto)
+    estado.textContent = 'Arrastra con dos dedos para girar o inclinar'
+  })
+
+  map.on('error', (e) => {
+    if (!map.loaded()) estado.textContent = 'No pude cargar el mapa: ' + (e.error?.message || 'error')
+  })
+
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+
+  // Punto azul con flecha
+  const el = document.createElement('div')
+  el.style.cssText = 'width:22px;height:22px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45)'
+  const yo = new maplibregl.Marker({ element: el })
+
+  function vistaAuto(centro) {
+    map.easeTo({ center: centro || map.getCenter(), zoom: 18, pitch: 65, duration: 1200 })
+  }
+
+  document.getElementById('auto').onclick = () => vistaAuto()
+  document.getElementById('arriba').onclick = () => map.easeTo({ zoom: 16, pitch: 0, bearing: 0, duration: 1200 })
+  document.getElementById('plaza').onclick = () => map.easeTo({ center: plaza, zoom: 17, pitch: 60, bearing: -20, duration: 1500 })
+  document.getElementById('yo').onclick = () => {
+    if (!navigator.geolocation) return (estado.textContent = 'Este navegador no da la ubicación')
+    estado.textContent = 'Buscando tu ubicación...'
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        const c = [p.coords.longitude, p.coords.latitude]
+        yo.setLngLat(c).addTo(map)
+        vistaAuto(c)
+        estado.textContent = 'Estás en el punto azul'
+      },
+      () => (estado.textContent = 'No pude obtener tu ubicación'),
+      { enableHighAccuracy: true, timeout: 15000 }
+    )
+  }
+}
+</script>
+</body>
+</html>
