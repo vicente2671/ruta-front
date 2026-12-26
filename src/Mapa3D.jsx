@@ -51,6 +51,8 @@ export default function Mapa3D(props) {
   const ultimos = useRef(props)
   ultimos.current = props
   const [listo, setListo] = useState(false)
+  const auto = useRef(null)
+  const [hayAuto, setHayAuto] = useState(false)
 
   // Crear el mapa una vez
   useEffect(() => {
@@ -92,6 +94,16 @@ export default function Mapa3D(props) {
       map.addLayer({ id: 'favs', type: 'circle', source: 'favs', paint: { 'circle-radius': 7, 'circle-color': '#f9a825', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
       map.addLayer({ id: 'destino', type: 'circle', source: 'destino', paint: { 'circle-radius': 10, 'circle-color': '#d93025', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } })
       setListo(true)
+
+      // Su auto en 3D (si no carga, queda el punto azul)
+      import('./auto3d')
+        .then(({ crearAuto }) => {
+          if (!mapa.current) return
+          const a = crearAuto(map, (ok) => setHayAuto(ok))
+          map.addLayer(a.capa)
+          auto.current = a
+        })
+        .catch(() => setHayAuto(false))
     })
 
     // Si él mueve, gira o hace zoom con el dedo, deja de seguirlo hasta que toque Seguirme
@@ -148,6 +160,7 @@ export default function Mapa3D(props) {
     yo.current = new maplibregl.Marker({ element: punto, rotationAlignment: 'map', pitchAlignment: 'map' })
 
     return () => {
+      mapa.current = null
       cancelar()
       el.removeEventListener('touchstart', toque)
       el.removeEventListener('touchmove', mover)
@@ -191,15 +204,23 @@ export default function Mapa3D(props) {
     const p = inicio ? ultimo : aqui
     if (!p) {
       yo.current.remove()
+      auto.current?.ocultar()
       return
     }
     if (inicio && puntos.length > 1) {
       const r = rumbo(puntos)
       if (r != null) giro.current = r
     }
+    // En el viaje se ve su auto en 3D en vez del punto azul
+    if (inicio && hayAuto && auto.current) {
+      yo.current.remove()
+      auto.current.mover(p, giro.current)
+      return
+    }
+    auto.current?.ocultar()
     flecha.current.style.display = inicio ? 'block' : 'none'
     yo.current.setLngLat([p.lng, p.lat]).setRotation(inicio ? giro.current : 0).addTo(mapa.current)
-  }, [aqui, ultimo, puntos, inicio])
+  }, [aqui, ultimo, puntos, inicio, hayAuto])
 
   // Seguirlo como GPS de auto: cerca de la calle, inclinado y girando con su rumbo
   useEffect(() => {
