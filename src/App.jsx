@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, useMap, useMap
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { hay3D } from './hay3d'
-import { metros, distanciaARuta, calcularRuta, calcularRutaPor, simplificar, buscarDireccion, enMetros, hablar } from './nav'
+import { metros, calcularRuta, calcularRutaPor, simplificar, buscarDireccion, enMetros, hablar, prepararRuta, avanceEnRuta } from './nav'
 
 const Mapa3D = lazy(() => import('./Mapa3D'))
 
@@ -194,7 +194,8 @@ function App() {
   const [busqueda, setBusqueda] = useState('')
   const [resultados, setResultados] = useState([])
   const [buscando, setBuscando] = useState(false)
-  const nav = useRef({ ruta: null, destino: null, idx: 0, dicho: new Set(), fuera: 0, ultimoRecalculo: 0, calculando: false, llego: false, minDist: Infinity })
+  const nav = useRef({ ruta: null, destino: null, idx: 0, seg: 0, dicho: new Set(), fuera: 0, ultimoRecalculo: 0, calculando: false, llego: false })
+  const ultimaPos = useRef(null)
   const silencioRef = useRef(silencio)
   const precision = useRef(0)
   const [siguiendo, setSiguiendo] = useState(true)
@@ -248,8 +249,17 @@ function App() {
       async (pos) => {
         const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
         precision.current = pos.coords.accuracy
+        // Velocidad en m/s (del GPS, o calculada con el punto anterior)
+        let v = pos.coords.speed
+        const antes = ultimaPos.current
+        if ((v == null || Number.isNaN(v)) && antes && pos.timestamp > antes.t) v = metros(antes.p, p) / ((pos.timestamp - antes.t) / 1000)
+        ultimaPos.current = { p, t: pos.timestamp }
         setPuntos((prev) => [...prev, p])
-        guiar(p)
+        guiar(p, v)
+        // Que la pantalla no se apague durante el viaje
+        if (document.visibilityState === 'visible' && (!wakeLock.current || wakeLock.current.released)) {
+          navigator.wakeLock?.request('screen').then((l) => (wakeLock.current = l)).catch(() => {})
+        }
         const ahora = Date.now()
         if (ahora - ultimaConsulta.current > 15000) {
           ultimaConsulta.current = ahora
@@ -258,7 +268,7 @@ function App() {
         }
       },
       () => setError('No pude obtener tu ubicación'),
-      { enableHighAccuracy: true }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
     )
   }
 
@@ -272,65 +282,77 @@ function App() {
 
   function ponerRuta(r) {
     const n = nav.current
+    prepararRuta(r)
     n.ruta = r
     n.idx = primerPaso(r)
+    n.seg = 0
     n.dicho = new Set()
     n.fuera = 0
-    n.minDist = Infinity
     setRuta(r)
     const paso = r.pasos[n.idx]
     setIndicacion(paso ? { texto: paso.texto, m: null } : null)
   }
 
-  function guiar(p) {
+  function llegada(n) {
+    n.llego = true
+    decir('Llegaste a tu destino')
+    setIndicacion({ texto: 'Llegaste a tu destino', m: null })
+  }
+
+  // Avisa cada giro con tiempo, según la velocidad:
+  // uno lejos (~300 m o más si va rápido), otro a ~100 m y "Ahora" justo antes de doblar
+  function guiar(p, v) {
     const n = nav.current
     if (!n.ruta || n.llego) return
     const pasos = n.ruta.pasos
-    const paso = pasos[n.idx]
-    const dm = paso ? metros(p, paso) : Infinity
+    if (metros(p, n.destino) < 40) return llegada(n)
 
-    // Llegada
-    if (metros(p, n.destino) < 40 || (paso?.tipo === 'arrive' && dm < 50)) {
-      n.llego = true
-      decir('Llegaste a tu destino')
-      setIndicacion({ texto: 'Llegaste a tu destino', m: null })
-      return
-    }
+    const pos = avanceEnRuta(p, n.ruta, n.seg)
 
     // Fuera de la ruta: recalcular
     // Con GPS impreciso (por ejemplo dentro de la casa) no se cuenta como salirse
     if (precision.current > 40) {
       // nada
-    } else if (distanciaARuta(p, n.ruta.linea) > 60) n.fuera++
+    } else if (pos.dist > 50) n.fuera++
     else n.fuera = 0
-    if (n.fuera >= 3 && !n.calculando && Date.now() - n.ultimoRecalculo > 20000) {
+    if (n.fuera >= 3 && !n.calculando && Date.now() - n.ultimoRecalculo > 12000) {
       recalcular(p)
       return
     }
+    if (pos.dist <= 60) n.seg = pos.seg
 
+    // Saltar los giros que ya pasó (aunque el GPS no lo haya marcado justo en la esquina)
+    while (n.idx < pasos.length - 1 && pasos[n.idx].along < pos.along - 15) n.idx++
+    const paso = pasos[n.idx]
     if (!paso) return
+    const dm = pos.dist <= 60 ? Math.max(0, paso.along - pos.along) : metros(p, paso)
     setIndicacion({ texto: paso.texto, m: dm })
+    if (paso.tipo === 'arrive' && dm < 25) return llegada(n)
 
-    // Solo dos avisos por giro: a unos 200 m y justo antes de doblar
-    if (dm < 50) {
-      decir(`Ahora, ${minus(paso.texto)}`)
-      siguiente(n)
-    } else if (dm <= 220 && dm > 90 && !n.dicho.has(n.idx + 'pre')) {
-      n.dicho.add(n.idx + 'pre')
-      decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
-    } else if (n.minDist < 90 && dm > n.minDist + 30) {
-      // Ya pasó el giro sin que el GPS lo marcara: seguir con el próximo
-      siguiente(n)
-      return
+    const vel = Math.max(Number.isFinite(v) ? v : 0, 8) // al menos ~30 km/h
+    const lejos = Math.max(300, vel * 22)
+    const cerca = Math.max(100, vel * 7)
+    const ahora = Math.max(35, vel * 3)
+    const k = n.idx + ':'
+    const prox = pasos[n.idx + 1]
+    const luego = prox && prox.tipo !== 'arrive' && prox.along - paso.along < 150 ? ` Luego, ${minus(prox.texto)}.` : ''
+
+    if (dm <= ahora) {
+      if (paso.tipo !== 'arrive' && !n.dicho.has(k + 'ahora')) {
+        ;['ahora', 'cerca', 'lejos'].forEach((x) => n.dicho.add(k + x))
+        decir(`Ahora, ${minus(paso.texto)}.${luego}`)
+      }
+    } else if (dm <= cerca) {
+      if (!n.dicho.has(k + 'cerca')) {
+        ;['cerca', 'lejos'].forEach((x) => n.dicho.add(k + x))
+        decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
+      }
+    } else if (dm <= lejos && dm > cerca + 60) {
+      if (!n.dicho.has(k + 'lejos')) {
+        n.dicho.add(k + 'lejos')
+        decir(`En ${enMetros(dm)}, ${minus(paso.texto)}`)
+      }
     }
-    n.minDist = Math.min(n.minDist, dm)
-  }
-
-  function siguiente(n) {
-    n.idx++
-    n.minDist = Infinity
-    const prox = n.ruta.pasos[n.idx]
-    setIndicacion(prox ? { texto: prox.texto, m: null } : null)
   }
 
   // Si el favorito tiene una ruta guardada (un viaje grabado), se navega por ahí
@@ -392,9 +414,12 @@ function App() {
       verRutaCompleta(5000) // muestra la ruta 5 s y vuelve a seguirlo de cerca
       const km = String(Math.round(r.km * 10) / 10).replace('.', ',')
       const paso = r.pasos[nav.current.idx]
-      const hastaPaso = paso ? metros(desde, paso) : 0
-      if (paso && hastaPaso <= 220) nav.current.dicho.add(nav.current.idx + 'pre')
-      decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso && hastaPaso <= 220 ? ` En ${enMetros(hastaPaso)}, ${minus(paso.texto)}.` : ''))
+      const hastaPaso = paso ? paso.along || metros(desde, paso) : 0
+      const k = nav.current.idx + ':'
+      // Si el primer giro está cerca, se dice junto con la ruta (y no se repite enseguida)
+      if (paso && hastaPaso <= 320) nav.current.dicho.add(k + 'lejos')
+      if (paso && hastaPaso <= 120) nav.current.dicho.add(k + 'cerca')
+      decir(`Ruta a ${dest.nombre || 'tu destino'}: ${km} kilómetros, unos ${r.minutos} minutos.` + (paso && hastaPaso <= 320 ? ` En ${enMetros(hastaPaso)}, ${minus(paso.texto)}.` : ''))
     } catch {
       setIndicacion({ texto: 'No pude calcular la ruta', m: null })
       decir('No pude calcular la ruta')

@@ -160,7 +160,7 @@ async function rutaValhalla(desde, hasta) {
     const q = linea[m.begin_shape_index] || linea[0]
     const tipo = m.type >= 1 && m.type <= 3 ? 'depart' : m.type >= 4 && m.type <= 6 ? 'arrive' : 'turn'
     const texto = (m.instruction || '').replace(/\.$/, '')
-    pasos.push({ lat: q.lat, lng: q.lng, tipo, texto })
+    pasos.push({ lat: q.lat, lng: q.lng, tipo, texto, i: m.begin_shape_index })
   }
   return {
     linea,
@@ -309,6 +309,76 @@ export function hablar(texto, silencio) {
   if (voz) u.voice = voz
   u.lang = voz?.lang || 'es-CL'
   u.rate = 1
-  window.speechSynthesis.cancel()
-  window.speechSynthesis.speak(u)
+  const ss = window.speechSynthesis
+  // En Chrome del celular, hablar justo después de cancelar a veces se pierde
+  if (ss.speaking || ss.pending) {
+    ss.cancel()
+    setTimeout(() => {
+      ss.resume()
+      ss.speak(u)
+    }, 120)
+  } else {
+    ss.resume()
+    ss.speak(u)
+  }
+}
+
+// --- Avance a lo largo de la ruta (para avisar los giros a tiempo) ---
+
+// Calcula los metros acumulados de la línea y a cuántos metros del inicio está cada giro
+export function prepararRuta(r) {
+  const acum = [0]
+  for (let i = 1; i < r.linea.length; i++) acum.push(acum[i - 1] + metros(r.linea[i - 1], r.linea[i]))
+  let desde = 0
+  for (const paso of r.pasos) {
+    if (Number.isInteger(paso.i) && paso.i < r.linea.length) {
+      paso.along = acum[paso.i]
+      desde = paso.i
+      continue
+    }
+    let mejor = desde
+    let dMin = Infinity
+    // El giro más cercano hacia adelante (los giros van en orden)
+    for (let i = desde; i < r.linea.length; i++) {
+      const d = metros(paso, r.linea[i])
+      if (d < dMin) {
+        dMin = d
+        mejor = i
+      }
+      if ((dMin < 5 && acum[i] - acum[mejor] > 200) || (dMin < 40 && acum[i] - acum[mejor] > 1500)) break
+    }
+    paso.along = acum[mejor]
+    desde = mejor
+  }
+  r.acum = acum
+  return r
+}
+
+// Dónde va él sobre la ruta: metros recorridos desde el inicio y distancia a la línea.
+// Busca cerca del último tramo conocido para no saltar a otra parte de la ruta.
+export function avanceEnRuta(p, r, segAnterior = 0) {
+  const linea = r.linea
+  const k = Math.cos(p.lat * RAD) * 111320
+  const xy = (q) => ({ x: (q.lng - p.lng) * k, y: (q.lat - p.lat) * 110540 })
+  const buscar = (ini, fin) => {
+    let res = { dist: Infinity, seg: ini, along: 0 }
+    for (let i = Math.max(1, ini); i < Math.min(linea.length, fin); i++) {
+      const a = xy(linea[i - 1])
+      const b = xy(linea[i])
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const largo = dx * dx + dy * dy
+      let t = largo ? -(a.x * dx + a.y * dy) / largo : 0
+      t = Math.max(0, Math.min(1, t))
+      const d = Math.hypot(a.x + t * dx, a.y + t * dy)
+      if (d < res.dist) res = { dist: d, seg: i, along: r.acum[i - 1] + t * (r.acum[i] - r.acum[i - 1]) }
+    }
+    return res
+  }
+  let res = buscar(segAnterior - 5, segAnterior + 300)
+  if (res.dist > 60) {
+    const todo = buscar(1, linea.length)
+    if (todo.dist < res.dist - 20) res = todo
+  }
+  return res
 }
