@@ -3,6 +3,8 @@ import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, useMap, useMap
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { hay3D } from './hay3d'
+import { useViajes } from './viajes'
+import EntrarViajes from './EntrarViajes'
 import { metros, calcularRuta, calcularRutaPor, simplificar, buscarDireccion, enMetros, hablar, prepararRuta, avanceEnRuta } from './nav'
 
 const Mapa3D = lazy(() => import('./Mapa3D'))
@@ -162,17 +164,32 @@ function minus(t) {
   return t ? t[0].toLowerCase() + t.slice(1) : ''
 }
 
-function hhmm(texto) {
-  return (texto || '').split(':').slice(0, 2).join(':')
+function fechaDe(ms) {
+  return ms == null ? 'Sin fecha' : new Date(ms).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
+function horaDe(ms) {
+  return ms == null ? '--:--' : new Date(ms).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+// Duración, km y velocidad promedio de un viaje
+function resumenDe(v) {
+  const min = v.inicio == null || v.fin == null ? null : (v.fin - v.inicio) / 60000
+  const valido = min != null && min >= 0
+  const m = Math.round(min)
+  return [
+    ['Duración', !valido ? '—' : m < 1 ? '< 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`],
+    ['Distancia', `${v.km.toLocaleString('es-CL', { maximumFractionDigits: v.km < 100 ? 2 : 0 })} km`],
+    // Con menos de 1 minuto el promedio no dice nada
+    ['Vel. promedio', valido && min >= 1 ? `${Math.round(v.km / (min / 60))} km/h` : '—'],
+  ]
 }
 
 function App() {
   const [puntos, setPuntos] = useState([])
   const [calles, setCalles] = useState([])
   const [inicio, setInicio] = useState(null)
-  const [viajes, setViajes] = useState(
-    () => JSON.parse(localStorage.getItem('viajes') || '[]')
-  )
+  const { lista: viajes, pendientes, estado, sesion, agregar, quitar, sincronizar, entrar, salir } = useViajes(!!inicio)
   const [error, setError] = useState('')
   const [vehiculo, setVehiculo] = useState('Auto')
   const [abierto, setAbierto] = useState(null)
@@ -552,15 +569,10 @@ function App() {
       calles: calles.join(' → '),
       puntos: simplificar(puntos),
     }
-    const nuevos = [viaje, ...viajes]
-    setViajes(nuevos)
     try {
-      localStorage.setItem('viajes', JSON.stringify(nuevos))
+      agregar(viaje) // queda en el celular y se sube a la base (si no se puede, reintenta después)
     } catch {
-      // Si no cabe, guardar sin los trazos de los viajes antiguos
-      const livianos = nuevos.map((v, j) => (j < 10 ? v : { ...v, puntos: undefined }))
-      setViajes(livianos)
-      localStorage.setItem('viajes', JSON.stringify(livianos))
+      setError('No queda espacio en el celular para guardar este viaje')
     }
     setInicio(null)
     // No pregunta: solo deja disponible el botón "Guardar ruta" para este viaje
@@ -656,17 +668,18 @@ function App() {
     }
   }
 
-  function guardarViajes(lista) {
-    setViajes(lista)
-    localStorage.setItem('viajes', JSON.stringify(lista))
-  }
-
-  function borrarViaje(i) {
-    if (window.confirm('¿Borrar este viaje?')) guardarViajes(viajes.filter((_, j) => j !== i))
+  function borrarViaje(v) {
+    const aviso = v.pendiente
+      ? '¿Borrar este viaje? Todavía no se sube a la base, así que se pierde.'
+      : '¿Quitar este viaje de la lista? En la base queda guardado.'
+    if (window.confirm(aviso)) quitar([v])
   }
 
   function borrarTodos() {
-    if (window.confirm('¿Borrar todos los viajes? Los lugares favoritos se quedan.')) guardarViajes([])
+    const aviso = pendientes
+      ? `¿Quitar todos los viajes de la lista? Hay ${pendientes} sin subir a la base: esos se pierden.`
+      : '¿Quitar todos los viajes de la lista? En la base quedan guardados.'
+    if (window.confirm(aviso + ' Los lugares favoritos se quedan.')) quitar(viajes)
   }
 
   function irA(f) {
@@ -953,38 +966,57 @@ function App() {
           <button onClick={borrarTodos} style={{ fontSize: 12, padding: '6px 10px', border: 'none', borderRadius: 8, background: 'rgba(255,255,255,0.7)' }}>Borrar todos</button>
         )}
       </div>
+      {!sesion && <EntrarViajes entrar={entrar} aviso={estado} tarjeta={tarjeta} boton={boton} />}
+      <div role="status" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13, color: '#374151', margin: '0 4px 10px' }}>
+        <span>
+          {estado === 'subiendo' ? '⏳ Sincronizando...'
+            : estado === 'sin-conexion' ? `📴 Sin conexión con la base.${pendientes ? ` ${pendientes} por subir;` : ''} Reintento solo.`
+            : (sesion && estado) || (pendientes ? `⏳ ${pendientes} por subir` : sesion && '☁️ Todo guardado en la base')}
+        </span>
+        {sesion && (
+          <span style={{ display: 'flex', gap: 6 }}>
+            {estado !== 'subiendo' && (pendientes > 0 || estado) && <button onClick={sincronizar} style={{ fontSize: 12, padding: '6px 10px', border: 'none', borderRadius: 8, background: 'rgba(255,255,255,0.7)' }}>Reintentar</button>}
+            <button onClick={salir} style={{ fontSize: 12, padding: '6px 10px', border: 'none', borderRadius: 8, background: 'rgba(255,255,255,0.7)' }}>Salir ({sesion.nombre || sesion.usuario})</button>
+          </span>
+        )}
+      </div>
       {viajes.length === 0 && <div style={{ ...tarjeta, color: '#6b7280', fontSize: 14 }}>Todavía no hay viajes grabados.</div>}
-      {viajes.map((v, i) => {
-        const [fecha, horaIni] = (v.inicio || '').split(', ')
-        const horaFin = (v.fin || '').split(', ')[1]
+      {viajes.map((v) => {
         return (
-          <div key={i} style={{ ...tarjeta, padding: 14, marginBottom: 12 }}>
+          <div key={v.llave} style={{ ...tarjeta, padding: 14, marginBottom: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontWeight: 'bold', fontSize: 16 }}>{v.vehiculo === 'Auto' ? '🚗' : '🚛'} {v.vehiculo}</span>
               <span>
-                <span style={{ fontWeight: 'bold', fontSize: 20, color: '#1a73e8', marginRight: 8 }}>{v.km} km</span>
-                <button onClick={() => borrarViaje(i)} style={{ fontSize: 14, padding: '4px 8px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}>🗑️</button>
+                <button onClick={() => borrarViaje(v)} style={{ fontSize: 14, padding: '4px 8px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}>🗑️</button>
               </span>
+            </div>
+            <div style={{ color: '#555', fontSize: 14, marginBottom: 6 }}>📅 {fechaDe(v.inicio)} · 🕒 {horaDe(v.inicio)} a {horaDe(v.fin)}{v.pendiente && <span style={{ color: '#b45309' }}> · ⏳ Por subir</span>}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, margin: '8px 0 10px' }}>
+              {resumenDe(v).map(([nombre, valor]) => (
+                <div key={nombre} style={{ background: '#f3f4f6', borderRadius: 12, padding: '8px 6px', textAlign: 'center' }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#1a73e8' }}>{valor}</div>
+                  <div style={{ fontSize: 12, color: '#555' }}>{nombre}</div>
+                </div>
+              ))}
             </div>
             {v.puntos?.length > 1 && (
               <button onClick={() => { setGuardarRuta({ puntos: v.puntos }) }} style={{ fontSize: 13, padding: '4px 10px', marginBottom: 6, border: '1px solid #34a853', color: '#1e7e34', borderRadius: 8, background: '#fff' }}>
                 🛣️ Usar como ruta
               </button>
             )}
-            <div style={{ color: '#555', fontSize: 14, marginBottom: 6 }}>📅 {fecha} · 🕒 {hhmm(horaIni)} a {hhmm(horaFin)}</div>
-            {v.calles && (() => {
-              const lista = v.calles.split(' → ')
+            {v.calles.length > 0 && (() => {
+              const lista = v.calles
               const resumen = lista.length > 1 ? `${lista[0]} → ${lista[lista.length - 1]}` : lista[0]
               return (
                 <div style={{ color: '#777', fontSize: 13 }}>
                   <div>{resumen}</div>
                   <button
-                    onClick={() => setAbierto(abierto === i ? null : i)}
+                    onClick={() => setAbierto(abierto === v.llave ? null : v.llave)}
                     style={{ marginTop: 6, fontSize: 13, padding: '4px 10px', border: 'none', borderRadius: 8, background: '#f3f4f6' }}
                   >
-                    {abierto === i ? 'Ocultar calles' : `Ver ${lista.length} calles`}
+                    {abierto === v.llave ? 'Ocultar calles' : `Ver ${lista.length} ${lista.length === 1 ? 'calle' : 'calles'}`}
                   </button>
-                  {abierto === i && <div style={{ marginTop: 6 }}>{v.calles}</div>}
+                  {abierto === v.llave && <div style={{ marginTop: 6 }}>{lista.join(' → ')}</div>}
                 </div>
               )
             })()}
