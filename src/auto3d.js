@@ -1,16 +1,22 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import maplibregl from 'maplibre-gl'
+import { crearCamion, LARGO_CAMION } from './camion3d'
 
-// Su Chery Tiggo 2 en 3D, dibujado sobre el mapa con three.js
-// El modelo mide ~2 unidades de largo, con el frente hacia +Z y Y hacia arriba
-const LARGO = 1.99
-const PISO = 0.436
-const PIXELES = 30 // largo del auto en pantalla, para que se vea al navegar
+// Su vehículo en 3D, dibujado sobre el mapa con three.js: el Chery Tiggo 2 o el camión recolector.
+// Cada modelo tiene el frente hacia +Z y Y hacia arriba.
 const DURACION = 900 // igual que el movimiento del mapa
+const FORMA = {
+  // largo del modelo, largo en pantalla (para que se vea al navegar) y largo real mínimo en metros
+  Auto: { largo: 1.99, pixeles: 30, minimo: 4.2 },
+  'Camión': { largo: LARGO_CAMION, pixeles: 46, minimo: 8.6 },
+}
 
-export function crearAuto(map, alCargar) {
-  let renderer, scene, camera, modelo
+// alCambiar() avisa cuando un modelo terminó de cargar (o falló), para volver a mirar tiene()
+export function crearAuto(map, alCambiar) {
+  let renderer, scene, camera
+  const modelos = { Auto: null, 'Camión': null }
+  let tipo = 'Auto'
   let visible = false
   let desde = null
   let hasta = null
@@ -31,21 +37,30 @@ export function crearAuto(map, alCargar) {
       scene.add(sol)
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true })
       renderer.autoClear = false
+      const camion = crearCamion()
+      camion.visible = tipo === 'Camión'
+      scene.add(camion)
+      modelos['Camión'] = camion
+      alCambiar()
       new GLTFLoader().load(
         '/modelos/tiggo2.glb',
         (g) => {
-          modelo = g.scene
-          modelo.position.y = PISO
-          scene.add(modelo)
-          alCargar(true)
+          const auto = g.scene
+          auto.position.y = 0.436
+          auto.visible = tipo === 'Auto'
+          scene.add(auto)
+          modelos.Auto = auto
+          alCambiar()
           map.triggerRepaint()
         },
         undefined,
-        () => alCargar(false)
+        () => alCambiar()
       )
     },
     render(gl, matrix) {
+      const modelo = modelos[tipo]
       if (!modelo || !visible || !hasta) return
+      const forma = FORMA[tipo]
       const k = Math.min(1, (performance.now() - t0) / DURACION)
       const lng = desde.lng + (hasta.lng - desde.lng) * k
       const lat = desde.lat + (hasta.lat - desde.lat) * k
@@ -53,8 +68,8 @@ export function crearAuto(map, alCargar) {
 
       const c = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 0)
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** map.getZoom()
-      const metros = Math.max(4.2, PIXELES * mpp)
-      const s = (c.meterInMercatorCoordinateUnits() * metros) / LARGO
+      const metros = Math.max(forma.minimo, forma.pixeles * mpp)
+      const s = (c.meterInMercatorCoordinateUnits() * metros) / forma.largo
       // Rumbo 0 = norte; el frente del modelo mira a +Z
       const th = Math.PI - (giro * Math.PI) / 180
       const l = new THREE.Matrix4()
@@ -71,6 +86,15 @@ export function crearAuto(map, alCargar) {
 
   return {
     capa,
+    // Qué vehículo mostrar: 'Auto' o 'Camión'
+    usar(v) {
+      tipo = modelos[v] !== undefined ? v : 'Auto'
+      for (const [k, m] of Object.entries(modelos)) if (m) m.visible = k === tipo
+      map.triggerRepaint()
+    },
+    tiene(v) {
+      return !!modelos[v]
+    },
     mover(p, rumbo) {
       const ahora = performance.now()
       const k = hasta ? Math.min(1, (ahora - t0) / DURACION) : 1

@@ -735,6 +735,7 @@ function App() {
               favoritos={favoritos}
               resultados={resultados}
               inicio={!!inicio}
+              vehiculo={vehiculo}
               siguiendo={siguiendo && !!inicio}
               setSiguiendo={(v) => { if (!v) clearTimeout(reanudar.current); setSiguiendo(v) }}
               encuadre={encuadre}

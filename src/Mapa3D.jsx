@@ -42,6 +42,7 @@ function pinNumero(n, activo) {
 
 export default function Mapa3D(props) {
   const { aqui, ultimo, puntos, ruta, destino, favoritos, resultados, inicio, siguiendo, encuadre, volar, centradoRef } = props
+  const vehiculo = props.vehiculo === 'Camión' ? 'Camión' : 'Auto'
   const caja = useRef(null)
   const mapa = useRef(null)
   const yo = useRef(null)
@@ -52,7 +53,7 @@ export default function Mapa3D(props) {
   ultimos.current = props
   const [listo, setListo] = useState(false)
   const auto = useRef(null)
-  const [hayAuto, setHayAuto] = useState(false)
+  const [cargados, setCargados] = useState(0) // sube cada vez que termina de cargar un modelo
 
   // Crear el mapa una vez
   useEffect(() => {
@@ -95,15 +96,16 @@ export default function Mapa3D(props) {
       map.addLayer({ id: 'destino', type: 'circle', source: 'destino', paint: { 'circle-radius': 10, 'circle-color': '#d93025', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } })
       setListo(true)
 
-      // Su auto en 3D (si no carga, queda el punto azul)
+      // Su auto o su camión en 3D (si no carga, queda el punto azul)
       import('./auto3d')
         .then(({ crearAuto }) => {
           if (!mapa.current) return
-          const a = crearAuto(map, (ok) => setHayAuto(ok))
+          const a = crearAuto(map, () => setCargados((n) => n + 1))
+          a.usar(ultimos.current.vehiculo === 'Camión' ? 'Camión' : 'Auto')
           map.addLayer(a.capa)
           auto.current = a
         })
-        .catch(() => setHayAuto(false))
+        .catch(() => {})
     })
 
     // Si él mueve, gira o hace zoom con el dedo, deja de seguirlo hasta que toque Seguirme
@@ -211,8 +213,9 @@ export default function Mapa3D(props) {
       const r = rumbo(puntos)
       if (r != null) giro.current = r
     }
-    // En el viaje se ve su auto en 3D en vez del punto azul
-    if (inicio && hayAuto && auto.current) {
+    // En el viaje se ve su auto o su camión en 3D en vez del punto azul
+    if (inicio && auto.current?.tiene(vehiculo)) {
+      auto.current.usar(vehiculo)
       yo.current.remove()
       auto.current.mover(p, giro.current)
       return
@@ -220,7 +223,7 @@ export default function Mapa3D(props) {
     auto.current?.ocultar()
     flecha.current.style.display = inicio ? 'block' : 'none'
     yo.current.setLngLat([p.lng, p.lat]).setRotation(inicio ? giro.current : 0).addTo(mapa.current)
-  }, [aqui, ultimo, puntos, inicio, hayAuto])
+  }, [aqui, ultimo, puntos, inicio, vehiculo, cargados])
 
   // Seguirlo como GPS de auto: cerca de la calle, inclinado y girando con su rumbo
   useEffect(() => {
