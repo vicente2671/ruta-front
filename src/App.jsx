@@ -225,6 +225,21 @@ function App() {
   // Mapa en 3D (edificios en bloques) o el mapa plano de siempre
   const [puede3D] = useState(hay3D)
   const [tres, setTres] = useState(() => localStorage.getItem('mapa3d') !== '0')
+  // Ruta de trabajo: mapa 3D de sus poblaciones con su camión y el último recorrido en camión
+  const [trabajo, setTrabajo] = useState(() => localStorage.getItem('rutaTrabajo') === '1')
+  const [verTrabajo, setVerTrabajo] = useState(false)
+  const [fallo3D, setFallo3D] = useState(false)
+  function cambiarTrabajo(v) {
+    setTrabajo(v)
+    localStorage.setItem('rutaTrabajo', v ? '1' : '0')
+    if (v) setVehiculo('Camión')
+  }
+  function elegirVehiculo(v) {
+    setVehiculo(v)
+    if (v === 'Auto' && trabajo) cambiarTrabajo(false)
+  }
+  const recorridoTrabajo = viajes.find((v) => v.vehiculo === 'Camión' && v.puntos?.length > 1)?.puntos || null
+  const en3D = puede3D && !fallo3D && (tres || trabajo)
   function cambiarMapa() {
     const v = !tres
     setTres(v)
@@ -614,6 +629,7 @@ function App() {
     setBusqueda('')
     setEligiendo(false)
     setVolar(null)
+    setVerTrabajo(false)
     quitarRuta()
   }
 
@@ -708,7 +724,7 @@ function App() {
     document.body.style.minHeight = '100vh'
   }, [])
 
-  const verMapa = !!inicio || eligiendo || resultados.length > 0 || !!destino
+  const verMapa = !!inicio || eligiendo || resultados.length > 0 || !!destino || verTrabajo
   const tarjeta = { background: '#fff', borderRadius: 18, padding: 16, marginBottom: 16, boxShadow: '0 6px 18px rgba(31,41,55,0.12)' }
   const boton = { border: 'none', borderRadius: 14, padding: '14px 12px', fontSize: 16, fontWeight: 600, cursor: 'pointer', boxSizing: 'border-box' }
   const iconoLugar = (n) => {
@@ -723,10 +739,13 @@ function App() {
     <div style={{ padding: '20px 16px 32px', fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif', color: '#1f2937', minHeight: '100vh', boxSizing: 'border-box', maxWidth: 560, margin: '0 auto' }}>
       {verMapa && (
       <div ref={mapaCaja} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#fff' }}>
-        {tres && puede3D ? (
-          <SiFalla alFallar={() => setTres(false)}>
+        {en3D ? (
+          <SiFalla alFallar={() => { setTres(false); setFallo3D(true) }}>
           <Suspense fallback={<div style={{ padding: 20 }}>Cargando mapa 3D...</div>}>
             <Mapa3D
+              key={trabajo ? 'trabajo' : 'normal'}
+              trabajo={trabajo}
+              recorrido={recorridoTrabajo}
               aqui={aqui}
               ultimo={ultimo}
               puntos={puntos}
@@ -788,10 +807,17 @@ function App() {
             />
           </MapContainer>
         )}
-        {puede3D && (
+        {puede3D && !trabajo && (
           <button onClick={cambiarMapa} style={{ position: 'absolute', right: 12, top: '42%', zIndex: 1100, fontSize: 13, fontWeight: 700, padding: '8px 10px', border: 'none', borderRadius: 12, background: 'rgba(255,255,255,0.95)', color: '#1f2937', boxShadow: '0 2px 8px rgba(0,0,0,0.3)' }}>
             <div style={{ fontSize: 20 }}>{tres ? '🗺️' : '🏙️'}</div>{tres ? '2D' : '3D'}
           </button>
+        )}
+        {verTrabajo && !inicio && !destino && !eligiendo && resultados.length === 0 && (
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 1100, background: 'rgba(255,255,255,0.92)', borderRadius: 14, padding: 12, boxShadow: '0 4px 14px rgba(0,0,0,0.25)', fontSize: 14 }}>
+            {recorridoTrabajo
+              ? <>🚛 Tu camión va recorriendo tu último viaje en camión (línea naranja).</>
+              : <>Todavía no hay un viaje en camión guardado. Graba uno con Ruta de trabajo marcada y aquí se verá el recorrido.</>}
+          </div>
         )}
         {!inicio && !eligiendo && (
           <button onClick={limpiar} style={{ position: 'absolute', top: 12, left: 12, zIndex: 1100, ...boton, padding: '10px 14px', background: '#fff', boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}>← Volver</button>
@@ -952,11 +978,24 @@ function App() {
         <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 10 }}>🚦 Grabar un viaje</div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10, background: '#f3f4f6', padding: 4, borderRadius: 14 }}>
           {[['Auto', '🚗'], ['Camión', '🚛']].map(([v, ic]) => (
-            <button key={v} onClick={() => setVehiculo(v)} style={{ ...boton, flex: 1, padding: '10px 8px', background: vehiculo === v ? '#fff' : 'transparent', boxShadow: vehiculo === v ? '0 2px 6px rgba(0,0,0,0.15)' : 'none', color: '#1f2937' }}>
+            <button key={v} onClick={() => elegirVehiculo(v)} style={{ ...boton, flex: 1, padding: '10px 8px', background: vehiculo === v ? '#fff' : 'transparent', boxShadow: vehiculo === v ? '0 2px 6px rgba(0,0,0,0.15)' : 'none', color: '#1f2937' }}>
               {ic} {v}
             </button>
           ))}
         </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, padding: '10px 12px', borderRadius: 14, background: trabajo ? '#fff3e0' : '#f3f4f6', border: trabajo ? '1px solid #f57c00' : '1px solid transparent', cursor: 'pointer' }}>
+          <input type="checkbox" checked={trabajo} onChange={(e) => cambiarTrabajo(e.target.checked)} style={{ width: 22, height: 22, accentColor: '#f57c00' }} />
+          <span>
+            <span style={{ fontWeight: 700 }}>💼 Ruta de trabajo</span>
+            <span style={{ display: 'block', fontSize: 12, color: '#555' }}>Mapa 3D de tus poblaciones con tu camión</span>
+          </span>
+        </label>
+        {trabajo && puede3D && (
+          <button onClick={() => setVerTrabajo(true)} style={{ ...boton, width: '100%', marginBottom: 10, background: '#fff', border: '1px solid #f57c00', color: '#b45309' }}>
+            🏙️ Ver mapa de la ruta de trabajo
+          </button>
+        )}
+        {trabajo && !puede3D && <p style={{ margin: '0 0 10px', fontSize: 13, color: '#555' }}>Este celular no puede mostrar el mapa 3D; se usa el mapa normal.</p>}
         <button onClick={iniciar} style={{ ...boton, width: '100%', padding: 16, fontSize: 18, background: 'linear-gradient(180deg, #3cba5f, #2e9e4f)', color: '#fff', boxShadow: '0 6px 14px rgba(46,158,79,0.35)' }}>▶ Iniciar viaje</button>
       </div>
 

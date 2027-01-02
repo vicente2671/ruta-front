@@ -41,7 +41,7 @@ function pinNumero(n, activo) {
 }
 
 export default function Mapa3D(props) {
-  const { aqui, ultimo, puntos, ruta, destino, favoritos, resultados, inicio, siguiendo, encuadre, volar, centradoRef } = props
+  const { aqui, ultimo, puntos, ruta, destino, favoritos, resultados, inicio, siguiendo, encuadre, volar, centradoRef, trabajo, recorrido } = props
   const vehiculo = props.vehiculo === 'Camión' ? 'Camión' : 'Auto'
   const caja = useRef(null)
   const mapa = useRef(null)
@@ -54,6 +54,7 @@ export default function Mapa3D(props) {
   const [listo, setListo] = useState(false)
   const auto = useRef(null)
   const [cargados, setCargados] = useState(0) // sube cada vez que termina de cargar un modelo
+  const repasando = useRef(false) // el camión está recorriendo el último viaje de trabajo
 
   // Crear el mapa una vez
   useEffect(() => {
@@ -74,8 +75,31 @@ export default function Mapa3D(props) {
       const estilo = map.getStyle()
       const fuente = Object.keys(estilo.sources).find((k) => estilo.sources[k].type === 'vector')
       for (const l of estilo.layers) if (l['source-layer'] === 'building') map.removeLayer(l.id)
+      // Ruta de trabajo: suelo color tierra, como el modelo de Blender
+      if (ultimos.current.trabajo) {
+        for (const l of map.getStyle().layers) {
+          try {
+            if (l.type === 'background') map.setPaintProperty(l.id, 'background-color', '#dcc9a6')
+            else if (l.type === 'fill' && (l['source-layer'] === 'landuse' || l['source-layer'] === 'landcover')) map.setPaintProperty(l.id, 'fill-color', '#d4bf98')
+          } catch { /* capa sin ese color */ }
+        }
+      }
       const primerTexto = map.getStyle().layers.find((l) => l.type === 'symbol')?.id
-      map.addLayer({
+      // En la ruta de trabajo, los edificios sin altura en el mapa quedan como blocks de 4 pisos (11 m)
+      const alto = ['coalesce', ['get', 'render_height'], 6]
+      map.addLayer(ultimos.current.trabajo ? {
+        id: 'edificios-3d',
+        type: 'fill-extrusion',
+        source: fuente,
+        'source-layer': 'building',
+        minzoom: 13,
+        paint: {
+          'fill-extrusion-color': '#f2efe9',
+          'fill-extrusion-height': ['case', ['<=', alto, 6], 11, alto],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': 0.92,
+        },
+      } : {
         id: 'edificios-3d',
         type: 'fill-extrusion',
         source: fuente,
@@ -89,7 +113,9 @@ export default function Mapa3D(props) {
         },
       }, primerTexto)
 
-      for (const id of ['ruta', 'traza', 'favs', 'destino']) map.addSource(id, { type: 'geojson', data: vacio })
+      for (const id of ['recorrido', 'ruta', 'traza', 'favs', 'destino']) map.addSource(id, { type: 'geojson', data: vacio })
+      // Último recorrido en camión (ruta de trabajo), naranjo, debajo de todo lo demás
+      map.addLayer({ id: 'recorrido', type: 'line', source: 'recorrido', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#f57c00', 'line-width': 7, 'line-opacity': 0.8 } })
       map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#34a853', 'line-width': 9, 'line-opacity': 0.85 } })
       map.addLayer({ id: 'traza', type: 'line', source: 'traza', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#3388ff', 'line-width': 5 } })
       map.addLayer({ id: 'favs', type: 'circle', source: 'favs', paint: { 'circle-radius': 7, 'circle-color': '#f9a825', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
@@ -185,6 +211,50 @@ export default function Mapa3D(props) {
     if (listo) mapa.current.getSource('destino').setData(destino ? puntosFC([destino]) : vacio)
   }, [destino, listo])
 
+  // Ruta de trabajo: el último viaje en camión, en naranjo
+  useEffect(() => {
+    if (listo) mapa.current.getSource('recorrido').setData(trabajo && recorrido?.length > 1 ? linea(recorrido) : vacio)
+  }, [trabajo, recorrido, listo])
+
+  // Al abrir la ruta de trabajo sin viaje: ver todo el recorrido, inclinado
+  const encuadrado = useRef(false)
+  useEffect(() => {
+    if (!listo || !trabajo || inicio || encuadrado.current || !(recorrido?.length > 1)) return
+    encuadrado.current = true
+    centradoRef.current = true
+    const b = new maplibregl.LngLatBounds()
+    recorrido.forEach((q) => b.extend([q.lng, q.lat]))
+    mapa.current.fitBounds(b, { padding: 50, pitch: 55, bearing: -20, maxZoom: 17, duration: 0 })
+  }, [listo, trabajo, inicio, recorrido, centradoRef])
+
+  // Sin viaje en curso: su camión va recorriendo el último viaje de trabajo, una y otra vez
+  useEffect(() => {
+    if (!trabajo || inicio || !(recorrido?.length > 1) || !auto.current?.tiene('Camión')) return
+    // Un punto cada ~20 m del recorrido
+    const pasos = [recorrido[0]]
+    for (const q of recorrido.slice(1)) if (metros(pasos[pasos.length - 1], q) >= 20) pasos.push(q)
+    if (pasos.length < 2) return
+    let i = 0
+    let giroR = 0
+    repasando.current = true
+    auto.current.usar('Camión')
+    const paso = () => {
+      const a = pasos[i]
+      const b = pasos[Math.min(i + 1, pasos.length - 1)]
+      const r = rumbo([a, b])
+      if (r != null) giroR = r
+      auto.current?.mover(a, giroR)
+      i = i + 1 >= pasos.length ? 0 : i + 1
+    }
+    paso()
+    const t = setInterval(paso, 900)
+    return () => {
+      clearInterval(t)
+      repasando.current = false
+      auto.current?.ocultar()
+    }
+  }, [trabajo, inicio, recorrido, cargados])
+
   // Pines numerados de la búsqueda
   useEffect(() => {
     pines.current.forEach((m) => m.remove())
@@ -206,7 +276,7 @@ export default function Mapa3D(props) {
     const p = inicio ? ultimo : aqui
     if (!p) {
       yo.current.remove()
-      auto.current?.ocultar()
+      if (!repasando.current) auto.current?.ocultar()
       return
     }
     if (inicio && puntos.length > 1) {
@@ -220,7 +290,7 @@ export default function Mapa3D(props) {
       auto.current.mover(p, giro.current)
       return
     }
-    auto.current?.ocultar()
+    if (!repasando.current) auto.current?.ocultar()
     flecha.current.style.display = inicio ? 'block' : 'none'
     yo.current.setLngLat([p.lng, p.lat]).setRotation(inicio ? giro.current : 0).addTo(mapa.current)
   }, [aqui, ultimo, puntos, inicio, vehiculo, cargados])
